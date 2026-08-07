@@ -1,0 +1,137 @@
+const CONSOLE_API = '/apis/console.api.blogmesh.halo.run/v1alpha1'
+
+export type MeshSettings = {
+  agreementAccepted?: boolean
+  acceptedAt?: string
+  agreementVersion?: string
+  license?: string
+  licenseUrl?: string
+  exposeMode?: string
+  meshEnabled?: boolean
+  syncIntervalMinutes?: number
+  healthIntervalMinutes?: number
+  discoveryMaxPeers?: number
+}
+
+export type NodeInfo = {
+  siteName?: string
+  baseUrl?: string
+  nodeId?: string
+  pluginVersion?: string
+  protocolVersion?: string
+  exposeMode?: string
+  license?: string
+  licenseUrl?: string
+  agreementAccepted?: boolean
+  meshEnabled?: boolean
+  postCount?: number
+}
+
+export type MeshOverview = {
+  node: NodeInfo
+  urls: Record<string, string>
+}
+
+export type MeshPeer = {
+  apiVersion?: string
+  kind?: string
+  metadata: { name: string }
+  spec?: {
+    baseUrl?: string
+    nodeId?: string
+    displayName?: string
+    status?: string
+    source?: string
+    lastHealthAt?: string
+    lastError?: string
+    protocolVersion?: string
+  }
+}
+
+export type MeshConnection = {
+  metadata: { name: string }
+  spec?: {
+    peerName?: string
+    peerNodeId?: string
+    displayEnabled?: boolean
+    lastSyncAt?: string
+    inboundAck?: boolean
+  }
+}
+
+export type InboundConnection = {
+  metadata: { name: string }
+  spec?: {
+    remoteNodeId?: string
+    remoteBaseUrl?: string
+    remoteSiteName?: string
+    firstSeenAt?: string
+    lastSeenAt?: string
+    userAgent?: string
+  }
+}
+
+export type RemotePostCard = {
+  metadata: { name: string }
+  spec?: {
+    peerNodeId?: string
+    peerDisplayName?: string
+    title?: string
+    summary?: string
+    cover?: string
+    permalink?: string
+    publishedAt?: string
+    updatedAt?: string
+    license?: string
+    stale?: boolean
+  }
+}
+
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const { axiosInstance } = await import('@halo-dev/api-client')
+  const response = await axiosInstance.request<T>({
+    method,
+    url: `${CONSOLE_API}${path}`,
+    data: body,
+  })
+  return response.data
+}
+
+export const meshConsoleApi = {
+  acceptAgreement(body: {
+    license?: string
+    licenseUrl?: string
+    exposeMode?: string
+  }) {
+    return request<MeshSettings>('POST', '/agreement/accept', body)
+  },
+  updateSettings(body: Partial<MeshSettings>) {
+    return request<MeshSettings>('PUT', '/settings/mesh', body)
+  },
+  overview() {
+    return request<MeshOverview>('GET', '/overview')
+  },
+  listPeers() {
+    return request<MeshPeer[]>('GET', '/peers')
+  },
+  connect(baseUrl: string) {
+    return request<MeshConnection>('POST', '/peers/connect', { baseUrl })
+  },
+  syncPeer(name: string) {
+    return request<void>('POST', `/peers/${encodeURIComponent(name)}/sync`)
+  },
+  disconnect(name: string) {
+    return request<void>('POST', `/peers/${encodeURIComponent(name)}/disconnect`)
+  },
+  patchConnection(name: string, displayEnabled: boolean) {
+    return request<MeshConnection>('PATCH', `/connections/${encodeURIComponent(name)}`, {
+      displayEnabled,
+    })
+  },
+  listInbounds() {
+    return request<InboundConnection[]>('GET', '/inbounds')
+  },
+  listRemotePosts() {
+    return request<RemotePostCard[]>('GET', '/remote-posts')
+  },
+}
