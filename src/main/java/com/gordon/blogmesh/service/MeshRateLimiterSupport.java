@@ -6,16 +6,14 @@ import io.github.resilience4j.ratelimiter.RateLimiterRegistry;
 import java.time.Duration;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 @Component
-@RequiredArgsConstructor
 public class MeshRateLimiterSupport {
 
     public static final String NAME_PREFIX = "bm-";
 
-    private final RateLimiterRegistry rateLimiterRegistry;
+    private final RateLimiterRegistry rateLimiterRegistry = RateLimiterRegistry.ofDefaults();
     private final Set<String> createdNames = ConcurrentHashMap.newKeySet();
 
     private final RateLimiterConfig defaultConfig = RateLimiterConfig.custom()

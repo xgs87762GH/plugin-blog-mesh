@@ -9,18 +9,15 @@ import com.gordon.blogmesh.dto.ConnectPeerRequest;
 import com.gordon.blogmesh.dto.DisplayEnabledPatch;
 import com.gordon.blogmesh.dto.MeshSettingsUpdateRequest;
 import com.gordon.blogmesh.dto.NodeInfo;
-import com.gordon.blogmesh.extension.InboundConnection;
-import com.gordon.blogmesh.extension.MeshConnection;
-import com.gordon.blogmesh.extension.MeshPeer;
-import com.gordon.blogmesh.extension.RemotePostCard;
+import com.gordon.blogmesh.service.MeshPeerQueryService;
 import com.gordon.blogmesh.service.NodeIdentityService;
 import com.gordon.blogmesh.service.PeerConnectService;
 import com.gordon.blogmesh.service.PostSyncService;
+import com.gordon.blogmesh.service.RemotePostQueryService;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
-import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
@@ -32,8 +29,6 @@ import org.springframework.web.server.ResponseStatusException;
 import reactor.core.publisher.Mono;
 import run.halo.app.core.extension.endpoint.CustomEndpoint;
 import run.halo.app.extension.GroupVersion;
-import run.halo.app.extension.ListOptions;
-import run.halo.app.extension.ReactiveExtensionClient;
 
 @Component
 @RequiredArgsConstructor
@@ -43,7 +38,8 @@ public class MeshConsoleEndpoint implements CustomEndpoint {
     private final NodeIdentityService nodeIdentityService;
     private final PeerConnectService peerConnectService;
     private final PostSyncService postSyncService;
-    private final ReactiveExtensionClient client;
+    private final RemotePostQueryService remotePostQueryService;
+    private final MeshPeerQueryService meshPeerQueryService;
 
     @Override
     public RouterFunction<ServerResponse> endpoint() {
@@ -118,17 +114,37 @@ public class MeshConsoleEndpoint implements CustomEndpoint {
                 if (body.getDiscoveryMaxPeers() != null) {
                     settings.setDiscoveryMaxPeers(body.getDiscoveryMaxPeers());
                 }
+                if (body.getAllowPrivateNetwork() != null) {
+                    settings.setAllowPrivateNetwork(body.getAllowPrivateNetwork());
+                }
+                if (body.getPublicBaseUrl() != null) {
+                    settings.setPublicBaseUrl(body.getPublicBaseUrl().trim());
+                }
+                if (body.getPeerHealthFailDeleteThreshold() != null) {
+                    settings.setPeerHealthFailDeleteThreshold(body.getPeerHealthFailDeleteThreshold());
+                }
                 return settings;
             }))
             .flatMap(s -> ServerResponse.ok().contentType(MediaType.APPLICATION_JSON).bodyValue(s));
     }
 
     private Mono<ServerResponse> overview(ServerRequest request) {
-        return nodeIdentityService.buildNodeInfo()
-            .map(node -> {
+        return Mono.zip(
+                nodeIdentityService.buildNodeInfo(),
+                settingsService.basic(),
+                remotePostQueryService.countActive()
+            )
+            .map(tuple -> {
                 Map<String, Object> body = new HashMap<>();
-                body.put("node", node);
-                body.put("urls", publicUrls(node));
+                body.put("node", tuple.getT1());
+                body.put("urls", publicUrls(tuple.getT1()));
+                body.put("allowPrivateNetwork", tuple.getT2().isAllowPrivateNetwork());
+                body.put("discoveryMaxPeers", tuple.getT2().safeDiscoveryMaxPeers());
+                body.put("peerHealthFailDeleteThreshold",
+                    tuple.getT2().safePeerHealthFailDeleteThreshold());
+                body.put("publicBaseUrl", tuple.getT2().getPublicBaseUrl() == null
+                    ? "" : tuple.getT2().getPublicBaseUrl());
+                body.put("remotePostCount", tuple.getT3());
                 return body;
             })
             .flatMap(body -> ServerResponse.ok().contentType(MediaType.APPLICATION_JSON).bodyValue(body));
@@ -138,18 +154,17 @@ public class MeshConsoleEndpoint implements CustomEndpoint {
         String base = node.getBaseUrl() == null ? "" : node.getBaseUrl();
         String api = base + MeshConstants.ANONYMOUS_API_BASE_PATH;
         Map<String, String> urls = new HashMap<>();
-        urls.put("node", api + "/node");
-        urls.put("health", api + "/health");
-        urls.put("posts", api + "/posts");
-        urls.put("peers", api + "/peers");
-        urls.put("connections", api + "/connections");
+        urls.put("node", api + MeshConstants.PATH_NODE);
+        urls.put("health", api + MeshConstants.PATH_HEALTH);
+        urls.put("posts", api + MeshConstants.PATH_POSTS);
+        urls.put("peers", api + MeshConstants.PATH_PEERS);
+        urls.put("connections", api + MeshConstants.PATH_CONNECTIONS);
         urls.put("feed", base + "/mesh/feed.xml");
         return urls;
     }
 
     private Mono<ServerResponse> listPeers(ServerRequest request) {
-        return client.listAll(MeshPeer.class, new ListOptions(), Sort.unsorted())
-            .collectList()
+        return meshPeerQueryService.listPeers()
             .flatMap(list -> ServerResponse.ok().contentType(MediaType.APPLICATION_JSON).bodyValue(list));
     }
 
@@ -167,8 +182,7 @@ public class MeshConsoleEndpoint implements CustomEndpoint {
 
     private Mono<ServerResponse> syncPeer(ServerRequest request) {
         String name = request.pathVariable("name");
-        return client.fetch(MeshPeer.class, name)
-            .switchIfEmpty(Mono.error(new ResponseStatusException(HttpStatus.NOT_FOUND)))
+        return meshPeerQueryService.requirePeer(name)
             .flatMap(postSyncService::syncPeer)
             .then(ServerResponse.ok().build());
     }
@@ -182,30 +196,27 @@ public class MeshConsoleEndpoint implements CustomEndpoint {
         String name = request.pathVariable("name");
         return request.bodyToMono(DisplayEnabledPatch.class)
             .defaultIfEmpty(new DisplayEnabledPatch())
-            .flatMap(patch -> client.fetch(MeshConnection.class, name)
-                .switchIfEmpty(Mono.error(new ResponseStatusException(HttpStatus.NOT_FOUND)))
-                .flatMap(conn -> {
-                    if (conn.getSpec() == null) {
-                        conn.setSpec(new MeshConnection.Spec());
-                    }
-                    if (patch.getDisplayEnabled() != null) {
-                        conn.getSpec().setDisplayEnabled(patch.getDisplayEnabled());
-                    }
-                    return client.update(conn);
-                }))
+            .flatMap(patch -> meshPeerQueryService.patchDisplayEnabled(name, patch.getDisplayEnabled()))
             .flatMap(conn -> ServerResponse.ok().contentType(MediaType.APPLICATION_JSON).bodyValue(conn));
     }
 
     private Mono<ServerResponse> listInbounds(ServerRequest request) {
-        return client.listAll(InboundConnection.class, new ListOptions(), Sort.unsorted())
-            .collectList()
+        return meshPeerQueryService.listInbounds()
             .flatMap(list -> ServerResponse.ok().contentType(MediaType.APPLICATION_JSON).bodyValue(list));
     }
 
     private Mono<ServerResponse> listRemotePosts(ServerRequest request) {
-        return client.listAll(RemotePostCard.class, new ListOptions(), Sort.unsorted())
-            .filter(card -> card.getSpec() == null || !Boolean.TRUE.equals(card.getSpec().getStale()))
-            .collectList()
-            .flatMap(list -> ServerResponse.ok().contentType(MediaType.APPLICATION_JSON).bodyValue(list));
+        int page = parseInt(request.queryParam("page").orElse("1"), 1);
+        int size = parseInt(request.queryParam("size").orElse("20"), 20);
+        return remotePostQueryService.listActive(page, size)
+            .flatMap(result -> ServerResponse.ok().contentType(MediaType.APPLICATION_JSON).bodyValue(result));
+    }
+
+    private static int parseInt(String raw, int fallback) {
+        try {
+            return Integer.parseInt(raw);
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
     }
 }

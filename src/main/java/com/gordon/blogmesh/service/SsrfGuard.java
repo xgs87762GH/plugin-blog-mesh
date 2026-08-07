@@ -11,6 +11,10 @@ import org.springframework.util.StringUtils;
 public class SsrfGuard {
 
     public URI normalizeAndValidate(String rawUrl) {
+        return normalizeAndValidate(rawUrl, false);
+    }
+
+    public URI normalizeAndValidate(String rawUrl, boolean allowPrivateNetwork) {
         if (!StringUtils.hasText(rawUrl)) {
             throw new IllegalArgumentException("URL is blank");
         }
@@ -33,13 +37,14 @@ public class SsrfGuard {
             throw new IllegalArgumentException("URL host is required");
         }
         String lowerHost = host.toLowerCase();
-        if ("localhost".equals(lowerHost) || lowerHost.endsWith(".localhost")) {
+        if (!allowPrivateNetwork
+            && ("localhost".equals(lowerHost) || lowerHost.endsWith(".localhost"))) {
             throw new IllegalArgumentException("Loopback host blocked");
         }
         try {
             InetAddress[] addresses = InetAddress.getAllByName(host);
             for (InetAddress address : addresses) {
-                if (isBlockedAddress(address)) {
+                if (!allowPrivateNetwork && isBlockedAddress(address)) {
                     throw new IllegalArgumentException("Private or loopback address blocked");
                 }
             }

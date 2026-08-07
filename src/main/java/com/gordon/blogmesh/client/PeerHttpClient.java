@@ -1,10 +1,11 @@
 package com.gordon.blogmesh.client;
 
+import com.gordon.blogmesh.config.PluginSettingsService;
 import com.gordon.blogmesh.constant.MeshConstants;
 import com.gordon.blogmesh.service.SsrfGuard;
 import java.net.URI;
 import java.time.Duration;
-import lombok.RequiredArgsConstructor;
+import java.util.concurrent.atomic.AtomicReference;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.client.reactive.ReactorClientHttpConnector;
 import org.springframework.stereotype.Component;
@@ -14,14 +15,20 @@ import reactor.core.publisher.Mono;
 import reactor.netty.http.client.HttpClient;
 
 @Component
-@RequiredArgsConstructor
 public class PeerHttpClient {
 
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
     private static final Duration RESPONSE_TIMEOUT = Duration.ofSeconds(15);
 
     private final SsrfGuard ssrfGuard;
-    private final WebClient.Builder webClientBuilder;
+    private final PluginSettingsService settingsService;
+    private final AtomicReference<WebClient> strictClient = new AtomicReference<>();
+    private final AtomicReference<WebClient> privateNetworkClient = new AtomicReference<>();
+
+    public PeerHttpClient(SsrfGuard ssrfGuard, PluginSettingsService settingsService) {
+        this.ssrfGuard = ssrfGuard;
+        this.settingsService = settingsService;
+    }
 
     public <T> Mono<T> getAnonymous(URI base, String resourcePath, Class<T> type) {
         return getJson(base, MeshConstants.ANONYMOUS_API_BASE_PATH + resourcePath, type);
@@ -36,33 +43,47 @@ public class PeerHttpClient {
     }
 
     public <T> Mono<T> getJson(URI base, String path, Class<T> type) {
-        URI target = resolve(base, path);
-        return client().get()
-            .uri(target)
-            .retrieve()
-            .bodyToMono(type);
+        return withAllowPrivate(allow -> {
+            URI target = resolve(base, path, allow);
+            return client(allow).get()
+                .uri(target)
+                .retrieve()
+                .bodyToMono(type);
+        });
     }
 
     public <T> Mono<T> getJson(URI base, String path, ParameterizedTypeReference<T> type) {
-        URI target = resolve(base, path);
-        return client().get()
-            .uri(target)
-            .retrieve()
-            .bodyToMono(type);
+        return withAllowPrivate(allow -> {
+            URI target = resolve(base, path, allow);
+            return client(allow).get()
+                .uri(target)
+                .retrieve()
+                .bodyToMono(type);
+        });
     }
 
     public Mono<Void> postJson(URI base, String path, Object body) {
-        URI target = resolve(base, path);
-        return client().post()
-            .uri(target)
-            .bodyValue(body)
-            .retrieve()
-            .toBodilessEntity()
-            .then();
+        return withAllowPrivate(allow -> {
+            URI target = resolve(base, path, allow);
+            return client(allow).post()
+                .uri(target)
+                .bodyValue(body)
+                .retrieve()
+                .toBodilessEntity()
+                .then();
+        });
     }
 
-    private URI resolve(URI base, String path) {
-        URI validatedBase = ssrfGuard.normalizeAndValidate(base.toString());
+    private <T> Mono<T> withAllowPrivate(
+        java.util.function.Function<Boolean, Mono<T>> action) {
+        return settingsService.basic()
+            .map(settings -> settings.isAllowPrivateNetwork())
+            .defaultIfEmpty(false)
+            .flatMap(action::apply);
+    }
+
+    private URI resolve(URI base, String path, boolean allowPrivate) {
+        URI validatedBase = ssrfGuard.normalizeAndValidate(base.toString(), allowPrivate);
         String pathPart = path;
         String query = null;
         int q = path.indexOf('?');
@@ -76,21 +97,33 @@ public class PeerHttpClient {
             builder.query(query);
         }
         URI combined = builder.build(true).toUri();
-        return ssrfGuard.normalizeAndValidate(combined.toString());
+        return ssrfGuard.normalizeAndValidate(combined.toString(), allowPrivate);
     }
 
-    private WebClient client() {
+    private WebClient client(boolean allowPrivate) {
+        AtomicReference<WebClient> slot = allowPrivate ? privateNetworkClient : strictClient;
+        WebClient existing = slot.get();
+        if (existing != null) {
+            return existing;
+        }
+        WebClient created = buildClient(allowPrivate);
+        if (slot.compareAndSet(null, created)) {
+            return created;
+        }
+        return slot.get();
+    }
+
+    private WebClient buildClient(boolean allowPrivate) {
         HttpClient httpClient = HttpClient.create()
             .responseTimeout(RESPONSE_TIMEOUT)
             .followRedirect(true)
             .option(io.netty.channel.ChannelOption.CONNECT_TIMEOUT_MILLIS,
                 (int) CONNECT_TIMEOUT.toMillis());
-        return webClientBuilder
-            .clone()
+        return WebClient.builder()
             .clientConnector(new ReactorClientHttpConnector(httpClient))
             .codecs(configurer -> configurer.defaultCodecs().maxInMemorySize(2 * 1024 * 1024))
             .filter((request, next) -> {
-                ssrfGuard.normalizeAndValidate(request.url().toString());
+                ssrfGuard.normalizeAndValidate(request.url().toString(), allowPrivate);
                 return next.exchange(request);
             })
             .build();

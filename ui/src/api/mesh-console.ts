@@ -11,6 +11,9 @@ export type MeshSettings = {
   syncIntervalMinutes?: number
   healthIntervalMinutes?: number
   discoveryMaxPeers?: number
+  peerHealthFailDeleteThreshold?: number
+  allowPrivateNetwork?: boolean
+  publicBaseUrl?: string
 }
 
 export type NodeInfo = {
@@ -30,6 +33,11 @@ export type NodeInfo = {
 export type MeshOverview = {
   node: NodeInfo
   urls: Record<string, string>
+  allowPrivateNetwork?: boolean
+  discoveryMaxPeers?: number
+  peerHealthFailDeleteThreshold?: number
+  publicBaseUrl?: string
+  remotePostCount?: number
 }
 
 export type MeshPeer = {
@@ -87,6 +95,13 @@ export type RemotePostCard = {
   }
 }
 
+export type PageResult<T> = {
+  items: T[]
+  page: number
+  size: number
+  total: number
+}
+
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const { axiosInstance } = await import('@halo-dev/api-client')
   const response = await axiosInstance.request<T>({
@@ -105,7 +120,15 @@ export const meshConsoleApi = {
   }) {
     return request<MeshSettings>('POST', '/agreement/accept', body)
   },
-  updateSettings(body: Partial<MeshSettings>) {
+  updateSettings(body: {
+    meshEnabled?: boolean
+    exposeMode?: string
+    syncIntervalMinutes?: number
+    healthIntervalMinutes?: number
+    discoveryMaxPeers?: number
+    allowPrivateNetwork?: boolean
+    publicBaseUrl?: string
+  }) {
     return request<MeshSettings>('PUT', '/settings/mesh', body)
   },
   overview() {
@@ -131,7 +154,12 @@ export const meshConsoleApi = {
   listInbounds() {
     return request<InboundConnection[]>('GET', '/inbounds')
   },
-  listRemotePosts() {
-    return request<RemotePostCard[]>('GET', '/remote-posts')
+  listRemotePosts(params?: { page?: number; size?: number }) {
+    const page = params?.page ?? 1
+    const size = params?.size ?? 20
+    return request<PageResult<RemotePostCard>>(
+      'GET',
+      `/remote-posts?page=${encodeURIComponent(page)}&size=${encodeURIComponent(size)}`,
+    )
   },
 }

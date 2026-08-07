@@ -5,6 +5,8 @@ import MeshLayout from './views/MeshLayout.vue'
 import SettingsView from './views/SettingsView.vue'
 import DiscoveryView from './views/DiscoveryView.vue'
 import MyMeshView from './views/MyMeshView.vue'
+import RemotePostsView from './views/RemotePostsView.vue'
+import './styles/plugin-blog-mesh.css'
 
 export default definePlugin({
   components: {},
@@ -38,6 +40,12 @@ export default definePlugin({
             name: 'BlogMeshDiscovery',
             component: DiscoveryView,
             meta: { title: '发现', searchable: true },
+          },
+          {
+            path: 'posts',
+            name: 'BlogMeshPosts',
+            component: RemotePostsView,
+            meta: { title: '远程卡片', searchable: true },
           },
           {
             path: 'settings',

@@ -1,0 +1,207 @@
+/* Blog Mesh console — unique prefix to avoid colliding with Halo / other plugins */
+.plugin-blog-mesh-root {
+  --plugin-blog-mesh-accent: var(--color-primary, #4ccba0);
+}
+
+.plugin-blog-mesh-page {
+  margin: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.plugin-blog-mesh-panel {
+  padding: 1rem;
+}
+
+.plugin-blog-mesh-panel--flush-top {
+  padding-top: 0.75rem;
+}
+
+.plugin-blog-mesh-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.plugin-blog-mesh-toolbar__grow {
+  flex: 1 1 16rem;
+  min-width: 12rem;
+}
+
+.plugin-blog-mesh-input {
+  width: 100%;
+  height: 2.25rem;
+  border: 1px solid var(--color-border, #e7e7e7);
+  border-radius: 0.375rem;
+  padding: 0 0.75rem;
+  background: var(--color-bg, #fff);
+  color: var(--color-text, #1f1f1f);
+  font-size: 0.875rem;
+}
+
+.plugin-blog-mesh-input:focus {
+  outline: 2px solid color-mix(in srgb, var(--plugin-blog-mesh-accent) 35%, transparent);
+  border-color: var(--plugin-blog-mesh-accent);
+}
+
+.plugin-blog-mesh-input:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.plugin-blog-mesh-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+@media (max-width: 960px) {
+  .plugin-blog-mesh-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.plugin-blog-mesh-stat {
+  border: 1px solid var(--color-border, #e7e7e7);
+  border-radius: 0.5rem;
+  background: var(--color-bg-soft, #fafafa);
+  padding: 0.85rem 1rem;
+}
+
+.plugin-blog-mesh-stat__value {
+  font-size: 1.35rem;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--color-text, #1f1f1f);
+}
+
+.plugin-blog-mesh-stat__label {
+  margin-top: 0.25rem;
+  font-size: 0.75rem;
+  color: var(--color-text-secondary, #999);
+}
+
+.plugin-blog-mesh-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+@media (max-width: 960px) {
+  .plugin-blog-mesh-grid-2 {
+    grid-template-columns: 1fr;
+  }
+}
+
+.plugin-blog-mesh-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.85rem 1rem;
+}
+
+@media (max-width: 720px) {
+  .plugin-blog-mesh-form-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.plugin-blog-mesh-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.plugin-blog-mesh-field--wide {
+  grid-column: 1 / -1;
+}
+
+.plugin-blog-mesh-field__label {
+  font-size: 0.8125rem;
+  color: var(--color-text-secondary, #666);
+}
+
+.plugin-blog-mesh-field select,
+.plugin-blog-mesh-field .plugin-blog-mesh-input {
+  height: 2.25rem;
+}
+
+.plugin-blog-mesh-field select {
+  border: 1px solid var(--color-border, #e7e7e7);
+  border-radius: 0.375rem;
+  padding: 0 0.75rem;
+  background: var(--color-bg, #fff);
+  color: var(--color-text, #1f1f1f);
+  font-size: 0.875rem;
+}
+
+.plugin-blog-mesh-check {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+.plugin-blog-mesh-check input {
+  margin-top: 0.2rem;
+}
+
+.plugin-blog-mesh-muted {
+  margin: 0;
+  font-size: 0.8125rem;
+  line-height: 1.6;
+  color: var(--color-text-secondary, #666);
+}
+
+.plugin-blog-mesh-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.75rem;
+  word-break: break-all;
+}
+
+.plugin-blog-mesh-section-gap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.plugin-blog-mesh-actions-inline {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.plugin-blog-mesh-url-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.75rem 0;
+  border-top: 1px solid var(--color-border, #eee);
+}
+
+.plugin-blog-mesh-url-row:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.plugin-blog-mesh-post-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 26rem;
+  overflow: auto;
+}
+
+.plugin-blog-mesh-link {
+  color: var(--plugin-blog-mesh-accent);
+  text-decoration: none;
+  font-size: 0.875rem;
+}
+
+.plugin-blog-mesh-link:hover {
+  text-decoration: underline;
+}

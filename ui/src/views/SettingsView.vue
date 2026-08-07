@@ -1,16 +1,46 @@
 <script lang="ts" setup>
-import { onMounted, reactive, ref } from 'vue'
-import { Toast, VButton, VCard, VLoading, VSpace } from '@halo-dev/components'
+import { computed, onMounted, reactive, ref } from 'vue'
+import {
+  Toast,
+  VAlert,
+  VButton,
+  VCard,
+  VEmpty,
+  VEntityField,
+  VLoading,
+  VSpace,
+  VSwitch,
+} from '@halo-dev/components'
 import { meshConsoleApi, type MeshOverview } from '@/api/mesh-console'
 
 const loading = ref(true)
 const submitting = ref(false)
 const overview = ref<MeshOverview | null>(null)
 const agreed = ref(false)
+const publicBaseUrl = ref('')
 const form = reactive({
   license: 'CC-BY-4.0',
   licenseUrl: '',
   exposeMode: 'PUBLIC_ONLY',
+})
+
+const accepted = computed(() => !!overview.value?.node?.agreementAccepted)
+
+const urlRows = computed(() => {
+  const urls = overview.value?.urls || {}
+  const labels: Record<string, string> = {
+    node: '节点信息',
+    health: '健康检查',
+    posts: '文章元数据',
+    peers: '已连接邻居',
+    connections: '入站登记',
+    feed: 'RSS Feed',
+  }
+  return Object.entries(urls).map(([key, url]) => ({
+    key,
+    label: labels[key] || key,
+    url,
+  }))
 })
 
 async function load() {
@@ -18,7 +48,8 @@ async function load() {
   try {
     overview.value = await meshConsoleApi.overview()
     agreed.value = !!overview.value?.node?.agreementAccepted
-  } catch (e: unknown) {
+    publicBaseUrl.value = overview.value?.publicBaseUrl || overview.value?.node?.baseUrl || ''
+  } catch {
     Toast.error('加载概览失败')
   } finally {
     loading.value = false
@@ -39,7 +70,7 @@ async function accept() {
     })
     Toast.success('已签署并启用网格')
     await load()
-  } catch (e: unknown) {
+  } catch {
     Toast.error('签署失败')
   } finally {
     submitting.value = false
@@ -55,81 +86,139 @@ async function copy(text: string) {
   }
 }
 
+async function togglePrivate(enabled: boolean) {
+  try {
+    await meshConsoleApi.updateSettings({ allowPrivateNetwork: enabled })
+    Toast.success(enabled ? '已允许私网对端' : '已关闭私网对端')
+    await load()
+  } catch {
+    Toast.error('更新失败')
+  }
+}
+
+async function savePublicBaseUrl() {
+  try {
+    await meshConsoleApi.updateSettings({ publicBaseUrl: publicBaseUrl.value.trim() })
+    Toast.success('已保存对外 baseUrl')
+    await load()
+  } catch {
+    Toast.error('保存失败')
+  }
+}
+
 onMounted(load)
 </script>
 
 <template>
   <VLoading v-if="loading" />
-  <div v-else class="flex flex-col gap-4">
-    <VCard title="知识共享协议">
-      <div class="space-y-3 text-sm leading-6 text-gray-700">
-        <p>
-          签署表示你同意将「按暴露范围选出的文章元数据与原文链接」按所选许可提供给其他 Blog Mesh
-          节点索引与展示卡片；全文仍在本站，版权与授权以本站与所选 license 为准。插件作者不提供法律意见。
-        </p>
-        <p>
-          默认许可：
+  <div v-else class="plugin-blog-mesh-section-gap">
+    <VCard :title="accepted ? '协议状态' : '签署知识共享协议'">
+      <VAlert
+        v-if="accepted"
+        type="success"
+        :closable="false"
+        title="已签署并启用"
+        :description="`许可 ${overview?.node?.license || '—'} · 暴露 ${overview?.node?.exposeMode || '—'}`"
+      />
+
+      <div class="plugin-blog-mesh-section-gap" style="margin-top: 0.75rem">
+        <p class="plugin-blog-mesh-muted">
+          签署后，本站会按所选许可向其他 Blog Mesh 节点提供文章
+          <strong>元数据与原文链接</strong>（不传全文）。对方仅可展示卡片并跳转回本站。默认许可
           <a
-            class="text-blue-600 underline"
+            class="plugin-blog-mesh-link"
             href="https://creativecommons.org/licenses/by/4.0/"
             target="_blank"
             rel="noreferrer"
           >
             CC BY 4.0
           </a>
+          。插件作者不提供法律意见。
         </p>
-        <label class="flex items-center gap-2">
-          <input v-model="agreed" type="checkbox" :disabled="overview?.node?.agreementAccepted" />
-          我已阅读并同意上述协议
-        </label>
-        <div class="grid gap-3 md:grid-cols-2">
-          <label class="flex flex-col gap-1">
-            <span>许可</span>
-            <select v-model="form.license" class="rounded border px-2 py-1.5">
-              <option value="CC-BY-4.0">CC BY 4.0</option>
-              <option value="CC-BY-SA-4.0">CC BY-SA 4.0</option>
-              <option value="CC-BY-NC-4.0">CC BY-NC 4.0</option>
-              <option value="CC0-1.0">CC0 1.0</option>
-              <option value="custom">自定义</option>
-            </select>
+
+        <template v-if="!accepted">
+          <label class="plugin-blog-mesh-check">
+            <input v-model="agreed" type="checkbox" />
+            <span>我已阅读并同意上述协议</span>
           </label>
-          <label class="flex flex-col gap-1">
-            <span>暴露范围</span>
-            <select v-model="form.exposeMode" class="rounded border px-2 py-1.5">
-              <option value="PUBLIC_ONLY">仅公开文章</option>
-              <option value="ALL_PUBLISHED">全部已发布</option>
-            </select>
-          </label>
-          <label v-if="form.license === 'custom'" class="flex flex-col gap-1 md:col-span-2">
-            <span>自定义许可 URL</span>
-            <input v-model="form.licenseUrl" class="rounded border px-2 py-1.5" />
-          </label>
-        </div>
-        <VSpace>
-          <VButton
-            type="primary"
-            :loading="submitting"
-            :disabled="overview?.node?.agreementAccepted"
-            @click="accept"
-          >
-            {{ overview?.node?.agreementAccepted ? '已签署' : '签署并启用' }}
-          </VButton>
-        </VSpace>
+
+          <div class="plugin-blog-mesh-form-grid">
+            <label class="plugin-blog-mesh-field">
+              <span class="plugin-blog-mesh-field__label">许可</span>
+              <select v-model="form.license">
+                <option value="CC-BY-4.0">CC BY 4.0</option>
+                <option value="CC-BY-SA-4.0">CC BY-SA 4.0</option>
+                <option value="CC-BY-NC-4.0">CC BY-NC 4.0</option>
+                <option value="CC0-1.0">CC0 1.0</option>
+                <option value="custom">自定义</option>
+              </select>
+            </label>
+            <label class="plugin-blog-mesh-field">
+              <span class="plugin-blog-mesh-field__label">暴露范围</span>
+              <select v-model="form.exposeMode">
+                <option value="PUBLIC_ONLY">仅公开文章</option>
+                <option value="ALL_PUBLISHED">全部已发布</option>
+              </select>
+            </label>
+            <label v-if="form.license === 'custom'" class="plugin-blog-mesh-field plugin-blog-mesh-field--wide">
+              <span class="plugin-blog-mesh-field__label">自定义许可 URL</span>
+              <input v-model="form.licenseUrl" class="plugin-blog-mesh-input" placeholder="https://..." />
+            </label>
+          </div>
+
+          <VSpace>
+            <VButton type="primary" :loading="submitting" @click="accept">签署并启用</VButton>
+          </VSpace>
+        </template>
       </div>
     </VCard>
 
-    <VCard v-if="overview?.node?.agreementAccepted" title="本站开放地址">
-      <div class="space-y-2 text-sm">
-        <div
-          v-for="(url, key) in overview?.urls || {}"
-          :key="key"
-          class="flex flex-wrap items-center justify-between gap-2 rounded border px-3 py-2"
-        >
+    <VCard v-if="accepted" title="联调与对外地址">
+      <div class="plugin-blog-mesh-section-gap">
+        <div class="plugin-blog-mesh-actions-inline">
+          <VSwitch
+            :model-value="!!overview?.allowPrivateNetwork"
+            @update:model-value="togglePrivate"
+          />
           <div>
-            <div class="font-medium">{{ key }}</div>
-            <code class="break-all text-xs text-gray-600">{{ url }}</code>
+            <div style="font-size: 0.875rem">允许私网 / Docker 对端</div>
+            <p class="plugin-blog-mesh-muted">仅本地联调开启；生产环境请关闭。</p>
           </div>
-          <VButton size="sm" @click="copy(url)">复制</VButton>
+        </div>
+
+        <label class="plugin-blog-mesh-field">
+          <span class="plugin-blog-mesh-field__label">对外宣告 baseUrl（可选）</span>
+          <div class="plugin-blog-mesh-toolbar">
+            <div class="plugin-blog-mesh-toolbar__grow">
+              <input
+                v-model="publicBaseUrl"
+                class="plugin-blog-mesh-input"
+                placeholder="例如 http://halo-b:8090"
+              />
+            </div>
+            <VButton @click="savePublicBaseUrl">保存</VButton>
+          </div>
+          <p class="plugin-blog-mesh-muted">
+            Halo 外部访问地址为空时建议填写，否则对端收到的本站 baseUrl 可能为空。
+          </p>
+        </label>
+      </div>
+    </VCard>
+
+    <VCard v-if="accepted" title="本站开放地址">
+      <VEmpty
+        v-if="urlRows.length === 0"
+        title="暂无地址"
+        message="签署启用后会生成公开 API 与 Feed 地址。"
+      />
+      <div v-else>
+        <div v-for="row in urlRows" :key="row.key" class="plugin-blog-mesh-url-row">
+          <VEntityField :title="row.label">
+            <template #description>
+              <code class="plugin-blog-mesh-mono">{{ row.url }}</code>
+            </template>
+          </VEntityField>
+          <VButton size="sm" @click="copy(row.url)">复制</VButton>
         </div>
       </div>
     </VCard>

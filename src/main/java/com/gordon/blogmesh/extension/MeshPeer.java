@@ -22,9 +22,9 @@ public class MeshPeer extends AbstractExtension {
         private String baseUrl;
         private String nodeId;
         private String displayName;
-        /** discovered | connected | offline | degraded */
+        /** {@link com.gordon.blogmesh.constant.PeerStatus} */
         private String status;
-        /** manual | gossip */
+        /** {@link com.gordon.blogmesh.constant.PeerSource} */
         private String source;
         private Instant lastHealthAt;
         private String lastError;

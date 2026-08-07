@@ -12,5 +12,11 @@ public final class MeshConstants {
     public static final String ANONYMOUS_API_BASE_PATH =
         "/apis/" + ANONYMOUS_API_GROUP + "/" + API_VERSION;
 
+    public static final String PATH_NODE = "/node";
+    public static final String PATH_HEALTH = "/health";
+    public static final String PATH_PEERS = "/peers";
+    public static final String PATH_POSTS = "/posts";
+    public static final String PATH_CONNECTIONS = "/connections";
+
     private MeshConstants() {}
 }

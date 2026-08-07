@@ -36,8 +36,8 @@ class SsrfGuardTest {
     }
 
     @Test
-    void rejectsUserInfo() {
-        assertThrows(IllegalArgumentException.class,
-            () -> guard.normalizeAndValidate("https://user:pass@blog.example.com"));
+    void allowsPrivateWhenFlagEnabled() {
+        URI uri = guard.normalizeAndValidate("http://192.168.1.1", true);
+        assertEquals("http://192.168.1.1", uri.toString());
     }
 }

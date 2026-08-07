@@ -1,13 +1,14 @@
 package com.gordon.blogmesh.service;
 
+import com.gordon.blogmesh.constant.PeerStatus;
 import com.gordon.blogmesh.dto.PeerCardDto;
 import com.gordon.blogmesh.extension.MeshPeer;
+import com.gordon.blogmesh.support.MeshQueries;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
-import run.halo.app.extension.ListOptions;
 import run.halo.app.extension.ReactiveExtensionClient;
 
 @Service
@@ -17,8 +18,9 @@ public class ConnectedPeersQueryService {
     private final ReactiveExtensionClient client;
 
     public Mono<List<PeerCardDto>> listConnectedPeerCards() {
-        return client.listAll(MeshPeer.class, new ListOptions(), Sort.unsorted())
-            .filter(peer -> peer.getSpec() != null && "connected".equalsIgnoreCase(peer.getSpec().getStatus()))
+        return client.listAll(MeshPeer.class, MeshQueries.peerStatus(PeerStatus.CONNECTED.value()),
+                Sort.unsorted())
+            .filter(peer -> peer.getSpec() != null)
             .map(peer -> PeerCardDto.builder()
                 .nodeId(peer.getSpec().getNodeId())
                 .baseUrl(peer.getSpec().getBaseUrl())

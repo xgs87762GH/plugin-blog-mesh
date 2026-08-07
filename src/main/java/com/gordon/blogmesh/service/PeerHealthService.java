@@ -1,6 +1,10 @@
 package com.gordon.blogmesh.service;
 
 import com.gordon.blogmesh.client.PeerHttpClient;
+import com.gordon.blogmesh.config.MeshSettings;
+import com.gordon.blogmesh.config.PluginSettingsService;
+import com.gordon.blogmesh.constant.MeshConstants;
+import com.gordon.blogmesh.constant.PeerStatus;
 import com.gordon.blogmesh.dto.HealthInfo;
 import com.gordon.blogmesh.extension.MeshPeer;
 import java.net.URI;
@@ -13,53 +17,64 @@ import org.springframework.util.StringUtils;
 import reactor.core.publisher.Mono;
 import run.halo.app.extension.ReactiveExtensionClient;
 
+/**
+ * Probe peers periodically. After N consecutive failures → hard delete peer + cascade articles.
+ */
 @Service
 @RequiredArgsConstructor
 public class PeerHealthService {
 
     public static final String FAIL_COUNT_ANNO = "blogmesh.halo.run/fail-count";
-    public static final int OFFLINE_THRESHOLD = 3;
+    public static final int DEFAULT_FAIL_DELETE_THRESHOLD = 3;
 
     private final PeerHttpClient peerHttpClient;
     private final ReactiveExtensionClient client;
+    private final PluginSettingsService settingsService;
+    private final PeerPurgeService peerPurgeService;
 
     public Mono<MeshPeer> probe(MeshPeer peer) {
+        return settingsService.basic().flatMap(settings -> probe(peer, settings));
+    }
+
+    public Mono<MeshPeer> probe(MeshPeer peer, MeshSettings settings) {
         if (peer == null || peer.getSpec() == null || !StringUtils.hasText(peer.getSpec().getBaseUrl())) {
             return Mono.justOrEmpty(peer);
         }
         URI base = URI.create(peer.getSpec().getBaseUrl());
-        return peerHttpClient.getAnonymous(base, "/health", HealthInfo.class)
+        return peerHttpClient.getAnonymous(base, MeshConstants.PATH_HEALTH, HealthInfo.class)
             .flatMap(health -> onSuccess(peer, health))
-            .onErrorResume(err -> onFailure(peer, err.getMessage()));
+            .onErrorResume(err -> onFailure(peer, err.getMessage(), settings));
     }
 
     private Mono<MeshPeer> onSuccess(MeshPeer peer, HealthInfo health) {
+        if ("DOWN".equalsIgnoreCase(health.getStatus())) {
+            return settingsService.basic()
+                .flatMap(settings -> onFailure(peer, "peer reported DOWN", settings));
+        }
         MeshPeer.Spec spec = peer.getSpec();
         spec.setLastHealthAt(Instant.now());
         spec.setLastError(null);
         String previous = spec.getStatus();
-        if ("offline".equalsIgnoreCase(previous) || "degraded".equalsIgnoreCase(previous)) {
-            // restore to connected if connection exists semantics handled by caller status
-            if (!"discovered".equalsIgnoreCase(previous)) {
-                spec.setStatus("connected");
-            }
-        }
-        if ("DOWN".equalsIgnoreCase(health.getStatus())) {
-            return onFailure(peer, "peer reported DOWN");
+        if (PeerStatus.isRecoverableToConnected(previous)) {
+            spec.setStatus(PeerStatus.CONNECTED.value());
         }
         clearFailCount(peer);
         return client.update(peer);
     }
 
-    private Mono<MeshPeer> onFailure(MeshPeer peer, String message) {
+    private Mono<MeshPeer> onFailure(MeshPeer peer, String message, MeshSettings settings) {
+        int threshold = settings == null
+            ? DEFAULT_FAIL_DELETE_THRESHOLD
+            : settings.safePeerHealthFailDeleteThreshold();
         MeshPeer.Spec spec = peer.getSpec();
         spec.setLastError(message);
         int fails = readFailCount(peer) + 1;
         writeFailCount(peer, fails);
-        if (fails >= OFFLINE_THRESHOLD) {
-            spec.setStatus("offline");
-        } else if (!"discovered".equalsIgnoreCase(spec.getStatus())) {
-            spec.setStatus("degraded");
+        if (fails >= threshold) {
+            return peerPurgeService.purge(peer).then(Mono.empty());
+        }
+        if (!PeerStatus.isDiscovered(spec.getStatus())) {
+            spec.setStatus(PeerStatus.DEGRADED.value());
         }
         return client.update(peer);
     }

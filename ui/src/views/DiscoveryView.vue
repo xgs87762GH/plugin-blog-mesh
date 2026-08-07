@@ -1,7 +1,20 @@
 <script lang="ts" setup>
 import { computed, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
-import { Toast, VButton, VCard, VLoading, VSpace } from '@halo-dev/components'
+import {
+  Toast,
+  VAlert,
+  VButton,
+  VCard,
+  VEmpty,
+  VEntity,
+  VEntityContainer,
+  VEntityField,
+  VLoading,
+  VSpace,
+  VStatusDot,
+  VTag,
+} from '@halo-dev/components'
 import { meshConsoleApi, type MeshOverview, type MeshPeer } from '@/api/mesh-console'
 
 const loading = ref(true)
@@ -14,12 +27,20 @@ const meshOpen = computed(
   () => !!overview.value?.node?.agreementAccepted && !!overview.value?.node?.meshEnabled,
 )
 
-const discovered = computed(() =>
-  peers.value.filter((p) => p.spec?.status !== 'connected'),
-)
-const connected = computed(() =>
-  peers.value.filter((p) => p.spec?.status === 'connected'),
-)
+const discovered = computed(() => peers.value.filter((p) => p.spec?.status !== 'connected'))
+const connected = computed(() => peers.value.filter((p) => p.spec?.status === 'connected'))
+
+function sourceLabel(source?: string) {
+  if (source === 'gossip') return 'Gossip'
+  if (source === 'manual') return '手动'
+  return source || '—'
+}
+
+function statusState(status?: string) {
+  if (status === 'connected') return 'success'
+  if (status === 'error') return 'error'
+  return 'default'
+}
 
 async function load() {
   loading.value = true
@@ -45,11 +66,20 @@ async function connect(url: string) {
     Toast.success('连接成功')
     baseUrl.value = ''
     await load()
-  } catch {
-    Toast.error('连接失败，请检查地址与对端协议状态')
+  } catch (e: unknown) {
+    Toast.error(extractError(e) || '连接失败，请检查地址与对端协议状态')
   } finally {
     connecting.value = false
   }
+}
+
+function extractError(e: unknown): string {
+  const anyErr = e as {
+    response?: { data?: { detail?: string; title?: string; message?: string } }
+    message?: string
+  }
+  const data = anyErr?.response?.data
+  return data?.detail || data?.title || data?.message || anyErr?.message || ''
 }
 
 onMounted(load)
@@ -57,65 +87,134 @@ onMounted(load)
 
 <template>
   <VLoading v-if="loading" />
-  <div v-else class="flex flex-col gap-4">
-    <VCard v-if="!meshOpen" title="尚未启用网格">
-      <p class="mb-3 text-sm text-gray-600">请先签署协议并启用网格，再添加对端。</p>
-      <RouterLink :to="{ name: 'BlogMeshSettings' }">
-        <VButton type="primary">前往协议与设置</VButton>
-      </RouterLink>
-    </VCard>
+  <div v-else class="plugin-blog-mesh-section-gap">
+    <VAlert
+      v-if="!meshOpen"
+      type="warning"
+      title="尚未启用网格"
+      description="签署协议并启用后，才能添加对端与接收 Gossip 发现。"
+      :closable="false"
+    >
+      <template #actions>
+        <RouterLink :to="{ name: 'BlogMeshSettings' }">
+          <VButton type="primary" size="sm">前往协议与设置</VButton>
+        </RouterLink>
+      </template>
+    </VAlert>
+
+    <div class="plugin-blog-mesh-stats">
+      <div class="plugin-blog-mesh-stat">
+        <div class="plugin-blog-mesh-stat__value">{{ discovered.length }}</div>
+        <div class="plugin-blog-mesh-stat__label">发现（未连接）</div>
+      </div>
+      <div class="plugin-blog-mesh-stat">
+        <div class="plugin-blog-mesh-stat__value">{{ connected.length }}</div>
+        <div class="plugin-blog-mesh-stat__label">已连接</div>
+      </div>
+      <div class="plugin-blog-mesh-stat">
+        <div class="plugin-blog-mesh-stat__value">{{ overview?.discoveryMaxPeers ?? 200 }}</div>
+        <div class="plugin-blog-mesh-stat__label">发现上限</div>
+      </div>
+      <div class="plugin-blog-mesh-stat">
+        <div class="plugin-blog-mesh-stat__value">
+          {{ overview?.allowPrivateNetwork ? '开' : '关' }}
+        </div>
+        <div class="plugin-blog-mesh-stat__label">私网联调</div>
+      </div>
+    </div>
 
     <VCard title="手动添加对端">
-      <div class="flex flex-col gap-3 md:flex-row">
-        <input
-          v-model="baseUrl"
-          class="flex-1 rounded border px-3 py-2 text-sm"
-          placeholder="https://peer.example.com"
+      <p class="plugin-blog-mesh-muted" style="margin-bottom: 0.75rem">
+        冷启动需手动填写第一个对端。Gossip 只会进入发现列表，不会自动连接。Docker 联调请填
+        <code>http://halo-b:8090</code>，并开启「允许私网」。
+      </p>
+      <div class="plugin-blog-mesh-toolbar">
+        <div class="plugin-blog-mesh-toolbar__grow">
+          <input
+            v-model="baseUrl"
+            class="plugin-blog-mesh-input"
+            placeholder="https://peer.example.com 或 http://halo-a:8090"
+            :disabled="!meshOpen"
+            @keyup.enter="connect(baseUrl)"
+          />
+        </div>
+        <VButton
+          type="primary"
+          :loading="connecting"
           :disabled="!meshOpen"
-        />
-        <VButton type="primary" :loading="connecting" :disabled="!meshOpen" @click="connect(baseUrl)">
+          @click="connect(baseUrl)"
+        >
           添加并连接
         </VButton>
       </div>
     </VCard>
 
-    <VCard title="发现列表（Gossip / 未连接）">
-      <div v-if="discovered.length === 0" class="text-sm text-gray-500">暂无发现节点</div>
-      <div v-else class="divide-y">
-        <div
-          v-for="peer in discovered"
-          :key="peer.metadata.name"
-          class="flex flex-wrap items-center justify-between gap-3 py-3"
-        >
-          <div>
-            <div class="font-medium">{{ peer.spec?.displayName || peer.metadata.name }}</div>
-            <div class="text-xs text-gray-500">
-              {{ peer.spec?.baseUrl }} · {{ peer.spec?.status }} · {{ peer.spec?.source }}
-            </div>
-            <div v-if="peer.spec?.lastError" class="text-xs text-red-500">{{ peer.spec.lastError }}</div>
-          </div>
-          <VSpace>
-            <VButton
-              size="sm"
-              type="primary"
-              :disabled="!meshOpen"
-              @click="connect(peer.spec?.baseUrl || '')"
+    <VCard :title="`发现列表（${discovered.length}）`">
+      <VEmpty
+        v-if="discovered.length === 0"
+        title="暂无发现节点"
+        message="连接至少一个对端后，定时任务会从对方 /peers 拉取邻居卡片。"
+      />
+      <VEntityContainer v-else>
+        <VEntity v-for="peer in discovered" :key="peer.metadata.name">
+          <template #start>
+            <VEntityField
+              :title="peer.spec?.displayName || peer.metadata.name"
+              :description="peer.spec?.baseUrl"
             >
-              连接
-            </VButton>
-          </VSpace>
-        </div>
-      </div>
+              <template #extra>
+                <VSpace>
+                  <VStatusDot
+                    :state="statusState(peer.spec?.status)"
+                    :text="peer.spec?.status === 'discovered' ? '仅发现' : peer.spec?.status || '未知'"
+                  />
+                  <VTag>{{ sourceLabel(peer.spec?.source) }}</VTag>
+                </VSpace>
+              </template>
+            </VEntityField>
+            <p v-if="peer.spec?.lastError" class="plugin-blog-mesh-muted" style="color: #d4380d">
+              {{ peer.spec.lastError }}
+            </p>
+          </template>
+          <template #end>
+            <VEntityField width="120px">
+              <VButton
+                size="sm"
+                type="primary"
+                :disabled="!meshOpen || !peer.spec?.baseUrl"
+                @click="connect(peer.spec?.baseUrl || '')"
+              >
+                连接
+              </VButton>
+            </VEntityField>
+          </template>
+        </VEntity>
+      </VEntityContainer>
     </VCard>
 
-    <VCard title="已连接（摘要）">
-      <div v-if="connected.length === 0" class="text-sm text-gray-500">暂无连接，请先添加对端</div>
-      <ul v-else class="space-y-2 text-sm">
-        <li v-for="peer in connected" :key="peer.metadata.name">
-          {{ peer.spec?.displayName || peer.metadata.name }} — {{ peer.spec?.baseUrl }}
-        </li>
-      </ul>
-      <p class="mt-2 text-xs text-gray-500">完整管理请到「我的网格」。</p>
+    <VCard :title="`已连接摘要（${connected.length}）`">
+      <VEmpty
+        v-if="connected.length === 0"
+        title="暂无连接"
+        message="先手动添加一个对端，网格才会开始同步与发现。"
+      />
+      <VEntityContainer v-else>
+        <VEntity v-for="peer in connected" :key="peer.metadata.name">
+          <template #start>
+            <VEntityField
+              :title="peer.spec?.displayName || peer.metadata.name"
+              :description="peer.spec?.baseUrl"
+            />
+          </template>
+          <template #end>
+            <VEntityField width="100px">
+              <RouterLink class="plugin-blog-mesh-link" :to="{ name: 'BlogMeshMy' }">
+                去管理
+              </RouterLink>
+            </VEntityField>
+          </template>
+        </VEntity>
+      </VEntityContainer>
     </VCard>
   </div>
 </template>

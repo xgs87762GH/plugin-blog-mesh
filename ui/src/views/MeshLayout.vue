@@ -1,45 +1,50 @@
 <script lang="ts" setup>
-import { RouterLink, RouterView, useRoute } from 'vue-router'
 import { computed } from 'vue'
+import { RouterView, useRoute, useRouter } from 'vue-router'
+import { VCard, VPageHeader, VTabbar } from '@halo-dev/components'
+import IconShareLine from '~icons/ri/share-line'
 
 const route = useRoute()
-const active = computed(() => route.name as string)
+const router = useRouter()
+
+const tabs = [
+  { id: 'BlogMeshMy', label: '我的网格' },
+  { id: 'BlogMeshDiscovery', label: '发现' },
+  { id: 'BlogMeshPosts', label: '远程卡片' },
+  { id: 'BlogMeshSettings', label: '协议与设置' },
+]
+
+const activeId = computed(() => (route.name as string) || 'BlogMeshMy')
+
+function onTabChange(id: string | number) {
+  if (String(id) === String(route.name)) return
+  router.push({ name: String(id) })
+}
 </script>
 
 <template>
-  <div class="blog-mesh-layout">
-    <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
-      <div>
-        <h1 class="text-xl font-medium">Blog Mesh</h1>
-        <p class="text-sm text-gray-500">去中心化博客网格：发现、连接与元数据同步</p>
-      </div>
-      <nav class="flex gap-2 text-sm">
-        <RouterLink
-          :class="['px-3 py-1.5 rounded', active === 'BlogMeshMy' ? 'bg-gray-900 text-white' : 'bg-gray-100']"
-          :to="{ name: 'BlogMeshMy' }"
-        >
-          我的网格
-        </RouterLink>
-        <RouterLink
-          :class="[
-            'px-3 py-1.5 rounded',
-            active === 'BlogMeshDiscovery' ? 'bg-gray-900 text-white' : 'bg-gray-100',
-          ]"
-          :to="{ name: 'BlogMeshDiscovery' }"
-        >
-          发现
-        </RouterLink>
-        <RouterLink
-          :class="[
-            'px-3 py-1.5 rounded',
-            active === 'BlogMeshSettings' ? 'bg-gray-900 text-white' : 'bg-gray-100',
-          ]"
-          :to="{ name: 'BlogMeshSettings' }"
-        >
-          协议与设置
-        </RouterLink>
-      </nav>
+  <div class="plugin-blog-mesh-root">
+    <VPageHeader title="Blog Mesh">
+      <template #icon>
+        <IconShareLine />
+      </template>
+    </VPageHeader>
+
+    <div class="plugin-blog-mesh-page">
+      <VCard :body-class="['!p-0']">
+        <div class="px-4 pt-3">
+          <VTabbar
+            :active-id="activeId"
+            :items="tabs"
+            type="pills"
+            @update:active-id="onTabChange"
+            @change="onTabChange"
+          />
+        </div>
+        <div class="plugin-blog-mesh-panel plugin-blog-mesh-panel--flush-top">
+          <RouterView />
+        </div>
+      </VCard>
     </div>
-    <RouterView />
   </div>
 </template>

@@ -6,22 +6,21 @@ import com.gordon.blogmesh.constant.MeshConstants;
 import com.gordon.blogmesh.dto.HealthInfo;
 import com.gordon.blogmesh.dto.NodeInfo;
 import java.net.URI;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
-import java.util.HexFormat;
+import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 import reactor.core.publisher.Mono;
+import reactor.util.function.Tuple2;
+import reactor.util.function.Tuples;
 import run.halo.app.infra.ExternalUrlSupplier;
 import run.halo.app.infra.SystemInfoGetter;
 import run.halo.app.plugin.PluginContext;
 
 /**
- * Resolves stable node identity from the site external URL (sha256).
- * URL changes will rotate nodeId; acceptable for MVP.
+ * Node identity: persisted UUID in plugin settings (stable across empty external URL).
+ * Advertised baseUrl prefers settings.publicBaseUrl, then Halo ExternalUrlSupplier.
  */
 @Service
 @RequiredArgsConstructor
@@ -34,31 +33,31 @@ public class NodeIdentityService {
     private final LocalPostIndexService localPostIndexService;
 
     public Mono<String> nodeId() {
-        return resolveBaseUrl().map(NodeIdentityService::sha256Hex);
+        return ensureNodeIdAndSettings().map(Tuple2::getT2);
     }
 
     public Mono<NodeInfo> buildNodeInfo() {
-        return Mono.zip(settingsService.basic(), nodeId(), resolveBaseUrl(), resolveSiteName())
+        return ensureNodeIdAndSettings()
             .flatMap(tuple -> {
                 MeshSettings settings = tuple.getT1();
                 String id = tuple.getT2();
-                String baseUrl = tuple.getT3();
-                String siteName = tuple.getT4();
-                return localPostIndexService.countExposedPosts(settings)
-                    .defaultIfEmpty(0L)
-                    .map(count -> NodeInfo.builder()
-                        .siteName(siteName)
-                        .baseUrl(baseUrl)
-                        .nodeId(id)
-                        .pluginVersion(pluginContext.getVersion())
-                        .protocolVersion(MeshConstants.PROTOCOL_VERSION)
-                        .exposeMode(settings.getExposeMode())
-                        .license(settings.getLicense())
-                        .licenseUrl(settings.getLicenseUrl())
-                        .agreementAccepted(settings.isAgreementAccepted())
-                        .meshEnabled(settings.isMeshEnabled())
-                        .postCount(count)
-                        .build());
+                String baseUrl = resolveBaseUrl(settings);
+                return resolveSiteName()
+                    .flatMap(siteName -> localPostIndexService.countExposedPosts(settings)
+                        .defaultIfEmpty(0L)
+                        .map(count -> NodeInfo.builder()
+                            .siteName(siteName)
+                            .baseUrl(baseUrl)
+                            .nodeId(id)
+                            .pluginVersion(pluginContext.getVersion())
+                            .protocolVersion(MeshConstants.PROTOCOL_VERSION)
+                            .exposeMode(settings.getExposeMode())
+                            .license(settings.getLicense())
+                            .licenseUrl(settings.getLicenseUrl())
+                            .agreementAccepted(settings.isAgreementAccepted())
+                            .meshEnabled(settings.isMeshEnabled())
+                            .postCount(count)
+                            .build()));
             });
     }
 
@@ -73,18 +72,33 @@ public class NodeIdentityService {
                 .build());
     }
 
-    private Mono<String> resolveBaseUrl() {
-        return Mono.fromSupplier(() -> {
-            URI uri = externalUrlSupplier.get();
-            if (uri == null) {
-                return "";
+    private Mono<Tuple2<MeshSettings, String>> ensureNodeIdAndSettings() {
+        return settingsService.basic().flatMap(settings -> {
+            if (StringUtils.hasText(settings.getNodeId())) {
+                return Mono.just(Tuples.of(settings, settings.getNodeId()));
             }
-            String raw = uri.toString();
-            if (raw.endsWith("/")) {
-                return raw.substring(0, raw.length() - 1);
-            }
-            return raw;
+            String generated = UUID.randomUUID().toString().replace("-", "");
+            return settingsService.updateBasic(current -> {
+                if (!StringUtils.hasText(current.getNodeId())) {
+                    current.setNodeId(generated);
+                }
+                return current;
+            }).map(updated -> {
+                String id = StringUtils.hasText(updated.getNodeId()) ? updated.getNodeId() : generated;
+                return Tuples.of(updated, id);
+            });
         });
+    }
+
+    private String resolveBaseUrl(MeshSettings settings) {
+        if (StringUtils.hasText(settings.getPublicBaseUrl())) {
+            return stripTrailingSlash(settings.getPublicBaseUrl().trim());
+        }
+        URI uri = externalUrlSupplier.get();
+        if (uri == null || !uri.isAbsolute() || !StringUtils.hasText(uri.getHost())) {
+            return "";
+        }
+        return stripTrailingSlash(uri.toString());
     }
 
     private Mono<String> resolveSiteName() {
@@ -93,13 +107,10 @@ public class NodeIdentityService {
             .defaultIfEmpty("Halo");
     }
 
-    static String sha256Hex(String input) {
-        try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            byte[] hash = digest.digest(input.getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(hash);
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
+    private static String stripTrailingSlash(String raw) {
+        if (raw.endsWith("/") && raw.length() > 1) {
+            return raw.substring(0, raw.length() - 1);
         }
+        return raw;
     }
 }

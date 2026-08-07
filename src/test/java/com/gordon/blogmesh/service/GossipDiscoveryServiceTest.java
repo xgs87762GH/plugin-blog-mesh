@@ -2,6 +2,7 @@ package com.gordon.blogmesh.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -67,8 +68,7 @@ class GossipDiscoveryServiceTest {
                 .protocolVersion("1")
                 .build())));
         when(client.listAll(eq(MeshPeer.class), any(ListOptions.class), any())).thenReturn(Flux.empty());
-        when(client.fetch(eq(MeshPeer.class), any())).thenReturn(Mono.empty());
-        when(ssrfGuard.normalizeAndValidate("https://c.example"))
+        when(ssrfGuard.normalizeAndValidate(eq("https://c.example"), anyBoolean()))
             .thenReturn(java.net.URI.create("https://c.example"));
         when(client.create(any(MeshPeer.class))).thenAnswer(inv -> Mono.just(inv.getArgument(0)));
 
@@ -81,5 +81,37 @@ class GossipDiscoveryServiceTest {
         assertEquals("discovered", captor.getValue().getSpec().getStatus());
         assertEquals("gossip", captor.getValue().getSpec().getSource());
         verify(client, never()).create(any(MeshConnection.class));
+        verify(client, never()).fetch(eq(MeshPeer.class), any());
+    }
+
+    @Test
+    void skipsDuplicateNodeIdInSharedKnownSet() {
+        MeshPeer source = new MeshPeer();
+        MeshPeer.Spec spec = new MeshPeer.Spec();
+        spec.setBaseUrl("https://b.example");
+        source.setSpec(spec);
+
+        MeshSettings settings = new MeshSettings();
+        settings.setDiscoveryMaxPeers(200);
+        when(settingsService.basic()).thenReturn(Mono.just(settings));
+        when(nodeIdentityService.nodeId()).thenReturn(Mono.just("local"));
+        when(peerHttpClient.getAnonymous(any(), eq("/peers"), any(ParameterizedTypeReference.class)))
+            .thenReturn(Mono.just(List.of(
+                PeerCardDto.builder().nodeId("c-node").baseUrl("https://c.example").siteName("C")
+                    .protocolVersion("1").build(),
+                PeerCardDto.builder().nodeId("c-node").baseUrl("https://c.example").siteName("C-dup")
+                    .protocolVersion("1").build()
+            )));
+        when(ssrfGuard.normalizeAndValidate(eq("https://c.example"), anyBoolean()))
+            .thenReturn(java.net.URI.create("https://c.example"));
+        when(client.create(any(MeshPeer.class))).thenAnswer(inv -> Mono.just(inv.getArgument(0)));
+
+        var known = java.util.concurrent.ConcurrentHashMap.<String>newKeySet();
+        StepVerifier.create(service.discoverFrom(source, known))
+            .expectNext(1)
+            .verifyComplete();
+
+        verify(client).create(any(MeshPeer.class));
+        assertEquals(1, known.size());
     }
 }

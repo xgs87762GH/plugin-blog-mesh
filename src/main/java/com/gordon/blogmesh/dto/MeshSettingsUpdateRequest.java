@@ -9,4 +9,7 @@ public class MeshSettingsUpdateRequest {
     private Integer syncIntervalMinutes;
     private Integer healthIntervalMinutes;
     private Integer discoveryMaxPeers;
+    private Boolean allowPrivateNetwork;
+    private String publicBaseUrl;
+    private Integer peerHealthFailDeleteThreshold;
 }

@@ -1,36 +1,62 @@
 <script lang="ts" setup>
 import { computed, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
-import { Toast, VButton, VCard, VLoading, VSpace } from '@halo-dev/components'
+import {
+  Toast,
+  VAlert,
+  VButton,
+  VCard,
+  VDescription,
+  VDescriptionItem,
+  VEmpty,
+  VEntity,
+  VEntityContainer,
+  VEntityField,
+  VLoading,
+  VSpace,
+  VStatusDot,
+  VSwitch,
+  VTag,
+} from '@halo-dev/components'
 import {
   meshConsoleApi,
   type InboundConnection,
   type MeshOverview,
   type MeshPeer,
-  type RemotePostCard,
 } from '@/api/mesh-console'
 
 const loading = ref(true)
 const overview = ref<MeshOverview | null>(null)
 const peers = ref<MeshPeer[]>([])
 const inbounds = ref<InboundConnection[]>([])
-const remotePosts = ref<RemotePostCard[]>([])
+const displayMap = ref<Record<string, boolean>>({})
 
 const connectedPeers = computed(() => peers.value.filter((p) => p.spec?.status === 'connected'))
+const meshReady = computed(
+  () => !!overview.value?.node?.agreementAccepted && !!overview.value?.node?.meshEnabled,
+)
+
+function shortId(id?: string) {
+  if (!id) return '—'
+  return id.length > 12 ? `${id.slice(0, 8)}…${id.slice(-4)}` : id
+}
 
 async function load() {
   loading.value = true
   try {
-    const [ov, list, inboundList, posts] = await Promise.all([
+    const [ov, list, inboundList] = await Promise.all([
       meshConsoleApi.overview(),
       meshConsoleApi.listPeers(),
       meshConsoleApi.listInbounds(),
-      meshConsoleApi.listRemotePosts(),
     ])
     overview.value = ov
     peers.value = list || []
     inbounds.value = inboundList || []
-    remotePosts.value = posts || []
+    const next: Record<string, boolean> = {}
+    for (const peer of connectedPeers.value) {
+      next[peer.metadata.name] = displayMap.value[peer.metadata.name] ?? true
+    }
+    displayMap.value = next
   } catch {
     Toast.error('加载我的网格失败')
   } finally {
@@ -59,10 +85,12 @@ async function disconnect(name: string) {
 }
 
 async function toggleDisplay(name: string, enabled: boolean) {
+  displayMap.value = { ...displayMap.value, [name]: enabled }
   try {
     await meshConsoleApi.patchConnection(name, enabled)
-    Toast.success('已更新显示开关')
+    Toast.success(enabled ? '已在前台显示' : '已从前台隐藏')
   } catch {
+    displayMap.value = { ...displayMap.value, [name]: !enabled }
     Toast.error('更新失败')
   }
 }
@@ -81,108 +109,132 @@ onMounted(load)
 
 <template>
   <VLoading v-if="loading" />
-  <div v-else class="flex flex-col gap-4">
-    <VCard title="本站状态">
-      <div class="grid gap-2 text-sm md:grid-cols-2">
-        <div>站点：{{ overview?.node?.siteName || '-' }}</div>
-        <div>nodeId：{{ overview?.node?.nodeId || '-' }}</div>
-        <div>协议：{{ overview?.node?.agreementAccepted ? '已签署' : '未签署' }}</div>
-        <div>网格：{{ overview?.node?.meshEnabled ? '已启用' : '未启用' }}</div>
-        <div>暴露：{{ overview?.node?.exposeMode }}</div>
-        <div>许可：{{ overview?.node?.license }}</div>
-      </div>
-      <div class="mt-3">
-        <RouterLink :to="{ name: 'BlogMeshSettings' }">
-          <VButton size="sm">协议与开放地址</VButton>
-        </RouterLink>
-      </div>
-    </VCard>
+  <div v-else class="plugin-blog-mesh-section-gap">
+    <VAlert
+      :type="meshReady ? 'success' : 'warning'"
+      :title="meshReady ? '网格已启用' : '网格尚未启用'"
+      :description="
+        meshReady
+          ? '可同步已连接站点的元数据卡片；发现列表不会自动连接。'
+          : '请先到「协议与设置」签署协议并启用网格。'
+      "
+      :closable="false"
+    />
 
-    <VCard title="已连接站点">
-      <div v-if="connectedPeers.length === 0" class="text-sm text-gray-500">
-        暂无连接。
-        <RouterLink class="text-blue-600 underline" :to="{ name: 'BlogMeshDiscovery' }">去发现页添加</RouterLink>
+    <div class="plugin-blog-mesh-stats">
+      <div class="plugin-blog-mesh-stat">
+        <div class="plugin-blog-mesh-stat__value">{{ connectedPeers.length }}</div>
+        <div class="plugin-blog-mesh-stat__label">已连接</div>
       </div>
-      <div v-else class="divide-y">
-        <div
-          v-for="peer in connectedPeers"
-          :key="peer.metadata.name"
-          class="flex flex-wrap items-center justify-between gap-3 py-3"
-        >
-          <div>
-            <div class="font-medium">{{ peer.spec?.displayName || peer.metadata.name }}</div>
-            <div class="text-xs text-gray-500">
-              {{ peer.spec?.baseUrl }} · {{ peer.spec?.status }}
-            </div>
+      <div class="plugin-blog-mesh-stat">
+        <div class="plugin-blog-mesh-stat__value">{{ inbounds.length }}</div>
+        <div class="plugin-blog-mesh-stat__label">谁连过我</div>
+      </div>
+      <div class="plugin-blog-mesh-stat">
+        <div class="plugin-blog-mesh-stat__value">{{ overview?.remotePostCount ?? 0 }}</div>
+        <div class="plugin-blog-mesh-stat__label">
+          <RouterLink class="plugin-blog-mesh-link" :to="{ name: 'BlogMeshPosts' }">
+            远程卡片 →
+          </RouterLink>
+        </div>
+      </div>
+      <div class="plugin-blog-mesh-stat">
+        <div class="plugin-blog-mesh-stat__value">{{ overview?.node?.postCount ?? 0 }}</div>
+        <div class="plugin-blog-mesh-stat__label">本站可暴露</div>
+      </div>
+    </div>
+
+    <VCard title="本站信息">
+      <VDescription>
+        <VDescriptionItem label="站点" :content="overview?.node?.siteName || '—'" />
+        <VDescriptionItem label="nodeId">
+          <div class="plugin-blog-mesh-actions-inline">
+            <code class="plugin-blog-mesh-mono">{{ shortId(overview?.node?.nodeId) }}</code>
+            <VButton
+              v-if="overview?.node?.nodeId"
+              size="sm"
+              @click="copy(overview.node.nodeId!)"
+            >
+              复制
+            </VButton>
           </div>
+        </VDescriptionItem>
+        <VDescriptionItem label="状态">
+          <VStatusDot
+            :state="meshReady ? 'success' : 'warning'"
+            :text="meshReady ? '已启用' : '未启用'"
+          />
+        </VDescriptionItem>
+        <VDescriptionItem label="暴露 / 许可">
           <VSpace>
-            <label class="flex items-center gap-1 text-xs">
-              <input
-                type="checkbox"
-                :checked="true"
-                @change="
-                  toggleDisplay(
-                    peer.metadata.name,
-                    ($event.target as HTMLInputElement).checked,
-                  )
-                "
-              />
-              前台显示
-            </label>
-            <VButton size="sm" @click="syncPeer(peer.metadata.name)">立即同步</VButton>
-            <VButton size="sm" type="danger" @click="disconnect(peer.metadata.name)">断开</VButton>
+            <VTag>{{ overview?.node?.exposeMode || '—' }}</VTag>
+            <VTag>{{ overview?.node?.license || '—' }}</VTag>
           </VSpace>
-        </div>
-      </div>
+        </VDescriptionItem>
+      </VDescription>
     </VCard>
 
-    <VCard title="谁连过我">
-      <div v-if="inbounds.length === 0" class="text-sm text-gray-500">暂无入站记录</div>
-      <ul v-else class="space-y-2 text-sm">
-        <li v-for="item in inbounds" :key="item.metadata.name">
-          <div class="font-medium">{{ item.spec?.remoteSiteName || item.spec?.remoteNodeId }}</div>
-          <div class="text-xs text-gray-500">
-            {{ item.spec?.remoteBaseUrl }} · 最近 {{ item.spec?.lastSeenAt || '-' }}
-          </div>
-        </li>
-      </ul>
+    <VCard :title="`已连接站点（${connectedPeers.length}）`">
+      <VEmpty
+        v-if="connectedPeers.length === 0"
+        title="还没有连接"
+        message="先到「发现」添加第一个对端，网格才会开始同步。"
+      >
+        <template #actions>
+          <RouterLink :to="{ name: 'BlogMeshDiscovery' }">
+            <VButton type="primary">去发现页</VButton>
+          </RouterLink>
+        </template>
+      </VEmpty>
+
+      <VEntityContainer v-else>
+        <VEntity v-for="peer in connectedPeers" :key="peer.metadata.name">
+          <template #start>
+            <VEntityField
+              :title="peer.spec?.displayName || peer.metadata.name"
+              :description="peer.spec?.baseUrl"
+            >
+              <template #extra>
+                <VStatusDot state="success" text="已连接" />
+              </template>
+            </VEntityField>
+          </template>
+          <template #end>
+            <VEntityField width="320px">
+              <div class="plugin-blog-mesh-actions-inline">
+                <div class="plugin-blog-mesh-actions-inline">
+                  <VSwitch
+                    :model-value="displayMap[peer.metadata.name] !== false"
+                    @update:model-value="toggleDisplay(peer.metadata.name, $event)"
+                  />
+                  <span class="plugin-blog-mesh-muted">前台显示</span>
+                </div>
+                <VButton size="sm" @click="syncPeer(peer.metadata.name)">同步</VButton>
+                <VButton size="sm" type="danger" @click="disconnect(peer.metadata.name)">
+                  断开
+                </VButton>
+              </div>
+            </VEntityField>
+          </template>
+        </VEntity>
+      </VEntityContainer>
     </VCard>
 
-    <VCard title="远程文章卡片缓存">
-      <div v-if="remotePosts.length === 0" class="text-sm text-gray-500">暂无缓存卡片</div>
-      <div v-else class="space-y-3">
-        <div
-          v-for="card in remotePosts.slice(0, 20)"
-          :key="card.metadata.name"
-          class="rounded border px-3 py-2 text-sm"
-        >
-          <div class="font-medium">{{ card.spec?.title }}</div>
-          <div class="text-xs text-gray-500">
-            来源 {{ card.spec?.peerDisplayName || card.spec?.peerNodeId }}
-          </div>
-          <a
-            class="text-xs text-blue-600 underline"
-            :href="card.spec?.permalink"
-            target="_blank"
-            rel="noreferrer"
-          >
-            查看原文
-          </a>
-        </div>
-      </div>
-    </VCard>
-
-    <VCard v-if="overview?.urls" title="快捷复制">
-      <div class="flex flex-wrap gap-2">
-        <VButton
-          v-for="(url, key) in overview.urls"
-          :key="key"
-          size="sm"
-          @click="copy(url)"
-        >
-          复制 {{ key }}
-        </VButton>
-      </div>
+    <VCard :title="`谁连过我（${inbounds.length}）`">
+      <VEmpty v-if="inbounds.length === 0" title="暂无入站" message="其他站点连接本站后会出现在这里。" />
+      <VEntityContainer v-else>
+        <VEntity v-for="item in inbounds" :key="item.metadata.name">
+          <template #start>
+            <VEntityField
+              :title="item.spec?.remoteSiteName || shortId(item.spec?.remoteNodeId)"
+              :description="item.spec?.remoteBaseUrl"
+            />
+          </template>
+          <template #end>
+            <VEntityField width="180px" :description="`最近 ${item.spec?.lastSeenAt || '—'}`" />
+          </template>
+        </VEntity>
+      </VEntityContainer>
     </VCard>
   </div>
 </template>

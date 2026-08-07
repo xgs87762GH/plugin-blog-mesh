@@ -18,6 +18,17 @@ public class MeshSettings {
     private Integer syncIntervalMinutes = 30;
     private Integer healthIntervalMinutes = 10;
     private Integer discoveryMaxPeers = 200;
+    /** Docker/本地联调时可开启；生产环境务必关闭 */
+    private Boolean allowPrivateNetwork = false;
+    /**
+     * 可选：对外宣告的 baseUrl（Docker 互连可填 http://halo-a:8090）。
+     * 为空时回退 ExternalUrlSupplier。
+     */
+    private String publicBaseUrl;
+    /** 首次启动生成并持久化，避免空 baseUrl 导致多站 nodeId 碰撞 */
+    private String nodeId;
+    /** 健康检查连续失败达到该次数后硬删除节点及其文章，默认 3 */
+    private Integer peerHealthFailDeleteThreshold = 3;
 
     public boolean isAgreementAccepted() {
         return Boolean.TRUE.equals(agreementAccepted);
@@ -25,6 +36,10 @@ public class MeshSettings {
 
     public boolean isMeshEnabled() {
         return Boolean.TRUE.equals(meshEnabled);
+    }
+
+    public boolean isAllowPrivateNetwork() {
+        return Boolean.TRUE.equals(allowPrivateNetwork);
     }
 
     public int safeSyncIntervalMinutes() {
@@ -37,5 +52,12 @@ public class MeshSettings {
 
     public int safeDiscoveryMaxPeers() {
         return discoveryMaxPeers == null || discoveryMaxPeers < 1 ? 200 : discoveryMaxPeers;
+    }
+
+    public int safePeerHealthFailDeleteThreshold() {
+        if (peerHealthFailDeleteThreshold == null || peerHealthFailDeleteThreshold < 1) {
+            return 3;
+        }
+        return Math.min(peerHealthFailDeleteThreshold, 50);
     }
 }

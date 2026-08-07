@@ -1,25 +1,25 @@
 package com.gordon.blogmesh.service;
 
 import com.gordon.blogmesh.client.PeerHttpClient;
+import com.gordon.blogmesh.config.PluginSettingsService;
 import com.gordon.blogmesh.constant.MeshConstants;
+import com.gordon.blogmesh.constant.PeerSource;
+import com.gordon.blogmesh.constant.PeerStatus;
 import com.gordon.blogmesh.dto.ConnectionRegisterRequest;
 import com.gordon.blogmesh.dto.HealthInfo;
 import com.gordon.blogmesh.dto.NodeInfo;
 import com.gordon.blogmesh.extension.MeshConnection;
 import com.gordon.blogmesh.extension.MeshPeer;
-import com.gordon.blogmesh.extension.RemotePostCard;
 import com.gordon.blogmesh.support.MeshNames;
 import java.net.URI;
 import java.time.Instant;
 import java.util.Objects;
 import lombok.RequiredArgsConstructor;
-import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 import org.springframework.web.server.ResponseStatusException;
 import reactor.core.publisher.Mono;
-import run.halo.app.extension.ListOptions;
 import run.halo.app.extension.Metadata;
 import run.halo.app.extension.ReactiveExtensionClient;
 
@@ -32,17 +32,25 @@ public class PeerConnectService {
     private final NodeIdentityService nodeIdentityService;
     private final ReactiveExtensionClient client;
     private final PostSyncService postSyncService;
+    private final PluginSettingsService settingsService;
+    private final PeerPurgeService peerPurgeService;
 
     public Mono<MeshConnection> connect(String rawBaseUrl) {
-        final URI base;
-        try {
-            base = ssrfGuard.normalizeAndValidate(rawBaseUrl);
-        } catch (IllegalArgumentException e) {
-            return Mono.error(new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage()));
-        }
+        return settingsService.basic().flatMap(settings -> {
+            final URI base;
+            try {
+                base = ssrfGuard.normalizeAndValidate(rawBaseUrl, settings.isAllowPrivateNetwork());
+            } catch (IllegalArgumentException e) {
+                return Mono.error(new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage()));
+            }
+            return doConnect(base);
+        });
+    }
+
+    private Mono<MeshConnection> doConnect(URI base) {
         return Mono.zip(
-                peerHttpClient.getAnonymous(base, "/node", NodeInfo.class),
-                peerHttpClient.getAnonymous(base, "/health", HealthInfo.class),
+                peerHttpClient.getAnonymous(base, MeshConstants.PATH_NODE, NodeInfo.class),
+                peerHttpClient.getAnonymous(base, MeshConstants.PATH_HEALTH, HealthInfo.class),
                 nodeIdentityService.nodeId(),
                 nodeIdentityService.buildNodeInfo()
             )
@@ -57,7 +65,7 @@ public class PeerConnectService {
                     return Mono.error(e);
                 }
                 String peerName = MeshNames.peerName(remote.getNodeId());
-                return upsertPeer(peerName, remote, base.toString(), "manual")
+                return upsertPeer(peerName, remote, base.toString(), PeerSource.MANUAL.value())
                     .flatMap(peer -> upsertConnection(peerName, remote.getNodeId())
                         .flatMap(conn -> acknowledgeInbound(base, local, peerName)
                             .then(postSyncService.syncPeer(peer))
@@ -66,24 +74,7 @@ public class PeerConnectService {
     }
 
     public Mono<Void> disconnect(String peerName) {
-        return client.fetch(MeshPeer.class, peerName)
-            .flatMap(peer -> {
-                String nodeId = peer.getSpec() == null ? null : peer.getSpec().getNodeId();
-                Mono<Void> deleteCards = StringUtils.hasText(nodeId)
-                    ? client.listAll(RemotePostCard.class, new ListOptions(), Sort.unsorted())
-                    .filter(card -> card.getSpec() != null
-                        && Objects.equals(nodeId, card.getSpec().getPeerNodeId()))
-                    .flatMap(client::delete)
-                    .then()
-                    : Mono.empty();
-                if (peer.getSpec() != null) {
-                    peer.getSpec().setStatus("discovered");
-                }
-                return deleteCards
-                    .then(client.update(peer))
-                    .then(client.fetch(MeshConnection.class, peerName).flatMap(client::delete).then());
-            })
-            .then();
+        return peerPurgeService.softDisconnectByName(peerName);
     }
 
     private void validateRemote(NodeInfo remote, HealthInfo health, String localNodeId,
@@ -100,8 +91,12 @@ public class PeerConnectService {
         if (health != null && "DOWN".equalsIgnoreCase(health.getStatus())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Peer health is DOWN");
         }
-        if (Objects.equals(localNodeId, remote.getNodeId())
-            || Objects.equals(stripSlash(localBaseUrl), stripSlash(remoteBaseUrl))) {
+        if (Objects.equals(localNodeId, remote.getNodeId())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cannot connect to self");
+        }
+        if (StringUtils.hasText(localBaseUrl)
+            && StringUtils.hasText(remoteBaseUrl)
+            && Objects.equals(stripSlash(localBaseUrl), stripSlash(remoteBaseUrl))) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cannot connect to self");
         }
     }
@@ -110,7 +105,7 @@ public class PeerConnectService {
         return client.fetch(MeshPeer.class, peerName)
             .flatMap(existing -> {
                 MeshPeer.Spec spec = existing.getSpec() == null ? new MeshPeer.Spec() : existing.getSpec();
-                fillPeerSpec(spec, remote, baseUrl, source, "connected");
+                fillPeerSpec(spec, remote, baseUrl, source, PeerStatus.CONNECTED.value());
                 existing.setSpec(spec);
                 return client.update(existing);
             })
@@ -120,7 +115,7 @@ public class PeerConnectService {
                 metadata.setName(peerName);
                 created.setMetadata(metadata);
                 MeshPeer.Spec spec = new MeshPeer.Spec();
-                fillPeerSpec(spec, remote, baseUrl, source, "connected");
+                fillPeerSpec(spec, remote, baseUrl, source, PeerStatus.CONNECTED.value());
                 created.setSpec(spec);
                 return client.create(created);
             }));
@@ -132,7 +127,7 @@ public class PeerConnectService {
         spec.setNodeId(remote.getNodeId());
         spec.setDisplayName(remote.getSiteName());
         spec.setStatus(status);
-        if (!StringUtils.hasText(spec.getSource()) || "manual".equals(source)) {
+        if (!StringUtils.hasText(spec.getSource()) || PeerSource.MANUAL.matches(source)) {
             spec.setSource(source);
         }
         spec.setProtocolVersion(remote.getProtocolVersion());
@@ -176,7 +171,7 @@ public class PeerConnectService {
         body.setSiteName(local.getSiteName());
         body.setPluginVersion(local.getPluginVersion());
         body.setProtocolVersion(local.getProtocolVersion());
-        return peerHttpClient.postAnonymous(remoteBase, "/connections", body)
+        return peerHttpClient.postAnonymous(remoteBase, MeshConstants.PATH_CONNECTIONS, body)
             .then(client.fetch(MeshConnection.class, peerName)
                 .flatMap(conn -> {
                     if (conn.getSpec() != null) {

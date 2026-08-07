@@ -3,12 +3,15 @@ package com.gordon.blogmesh.service;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.gordon.blogmesh.client.PeerHttpClient;
+import com.gordon.blogmesh.config.MeshSettings;
+import com.gordon.blogmesh.config.PluginSettingsService;
 import com.gordon.blogmesh.dto.HealthInfo;
 import com.gordon.blogmesh.dto.NodeInfo;
 import com.gordon.blogmesh.extension.MeshConnection;
@@ -39,18 +42,25 @@ class PeerConnectServiceTest {
     @Mock
     ReactiveExtensionClient client;
     @Mock
+    PluginSettingsService settingsService;
+    @Mock
     PostSyncService postSyncService;
+    @Mock
+    PeerPurgeService peerPurgeService;
 
     PeerConnectService service;
 
     @BeforeEach
     void setUp() {
-        service = new PeerConnectService(ssrfGuard, peerHttpClient, nodeIdentityService, client, postSyncService);
+        service = new PeerConnectService(ssrfGuard, peerHttpClient, nodeIdentityService, client,
+            postSyncService, settingsService, peerPurgeService);
     }
 
     @Test
     void rejectsIncompatibleProtocol() {
-        when(ssrfGuard.normalizeAndValidate("https://peer.example")).thenReturn(URI.create("https://peer.example"));
+        when(settingsService.basic()).thenReturn(Mono.just(new MeshSettings()));
+        when(ssrfGuard.normalizeAndValidate(eq("https://peer.example"), anyBoolean()))
+            .thenReturn(URI.create("https://peer.example"));
         when(peerHttpClient.getAnonymous(any(), eq("/node"), eq(NodeInfo.class)))
             .thenReturn(Mono.just(NodeInfo.builder()
                 .nodeId("remote-1")
@@ -77,7 +87,9 @@ class PeerConnectServiceTest {
 
     @Test
     void createsPeerAndConnectionWhenCompatible() {
-        when(ssrfGuard.normalizeAndValidate("https://peer.example")).thenReturn(URI.create("https://peer.example"));
+        when(settingsService.basic()).thenReturn(Mono.just(new MeshSettings()));
+        when(ssrfGuard.normalizeAndValidate(eq("https://peer.example"), anyBoolean()))
+            .thenReturn(URI.create("https://peer.example"));
         NodeInfo remote = NodeInfo.builder()
             .nodeId("remote-1")
             .siteName("Peer")

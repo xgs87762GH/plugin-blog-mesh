@@ -1,17 +1,18 @@
 package com.gordon.blogmesh.service;
 
 import com.gordon.blogmesh.client.PeerHttpClient;
+import com.gordon.blogmesh.constant.MeshConstants;
 import com.gordon.blogmesh.dto.PageResult;
 import com.gordon.blogmesh.dto.PostCardDto;
 import com.gordon.blogmesh.extension.MeshConnection;
 import com.gordon.blogmesh.extension.MeshPeer;
 import com.gordon.blogmesh.extension.RemotePostCard;
 import com.gordon.blogmesh.support.MeshNames;
+import com.gordon.blogmesh.support.MeshQueries;
 import java.net.URI;
 import java.time.Instant;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Objects;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.springframework.core.ParameterizedTypeReference;
@@ -20,7 +21,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
-import run.halo.app.extension.ListOptions;
 import run.halo.app.extension.Metadata;
 import run.halo.app.extension.ReactiveExtensionClient;
 
@@ -64,7 +64,8 @@ public class PostSyncService {
     }
 
     private Mono<PageResult<PostCardDto>> fetchPage(URI base, int page) {
-        return peerHttpClient.getAnonymous(base, "/posts?page=" + page + "&size=50", PAGE_TYPE)
+        return peerHttpClient.getAnonymous(base,
+                MeshConstants.PATH_POSTS + "?page=" + page + "&size=50", PAGE_TYPE)
             .defaultIfEmpty(PageResult.of(List.of(), page, 50));
     }
 
@@ -113,9 +114,8 @@ public class PostSyncService {
                 seen.add(card.getPermalink());
             }
         }
-        return client.listAll(RemotePostCard.class, new ListOptions(), Sort.unsorted())
+        return client.listAll(RemotePostCard.class, MeshQueries.peerNodeId(peerNodeId), Sort.unsorted())
             .filter(card -> card.getSpec() != null
-                && Objects.equals(peerNodeId, card.getSpec().getPeerNodeId())
                 && !seen.contains(card.getSpec().getPermalink()))
             .flatMap(card -> {
                 card.getSpec().setStale(true);

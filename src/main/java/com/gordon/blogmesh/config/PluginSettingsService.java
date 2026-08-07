@@ -2,6 +2,8 @@ package com.gordon.blogmesh.config;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.function.UnaryOperator;
@@ -19,10 +21,13 @@ import run.halo.app.plugin.ReactiveSettingFetcher;
 @RequiredArgsConstructor
 public class PluginSettingsService {
 
+    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper()
+        .registerModule(new JavaTimeModule())
+        .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+
     private final ReactiveSettingFetcher settingFetcher;
     private final ReactiveExtensionClient client;
     private final PluginContext pluginContext;
-    private final ObjectMapper objectMapper;
 
     public Mono<MeshSettings> basic() {
         return settingFetcher
@@ -49,7 +54,7 @@ public class PluginSettingsService {
         MeshSettings updated = mutator.apply(current == null ? new MeshSettings() : current);
         Map<String, String> data = cm.getData() == null ? new HashMap<>() : new HashMap<>(cm.getData());
         try {
-            data.put(MeshSettings.GROUP, objectMapper.writeValueAsString(updated));
+            data.put(MeshSettings.GROUP, OBJECT_MAPPER.writeValueAsString(updated));
         } catch (JsonProcessingException e) {
             return Mono.error(e);
         }
@@ -62,7 +67,7 @@ public class PluginSettingsService {
             return new MeshSettings();
         }
         try {
-            return objectMapper.readValue(cm.getData().get(MeshSettings.GROUP), MeshSettings.class);
+            return OBJECT_MAPPER.readValue(cm.getData().get(MeshSettings.GROUP), MeshSettings.class);
         } catch (JsonProcessingException e) {
             return new MeshSettings();
         }

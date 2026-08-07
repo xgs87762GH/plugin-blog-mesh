@@ -1,0 +1,131 @@
+package com.gordon.blogmesh.service;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.gordon.blogmesh.client.PeerHttpClient;
+import com.gordon.blogmesh.config.MeshSettings;
+import com.gordon.blogmesh.config.PluginSettingsService;
+import com.gordon.blogmesh.dto.HealthInfo;
+import com.gordon.blogmesh.extension.MeshPeer;
+import java.net.URI;
+import java.util.HashMap;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import reactor.core.publisher.Mono;
+import reactor.test.StepVerifier;
+import run.halo.app.extension.Metadata;
+import run.halo.app.extension.ReactiveExtensionClient;
+
+@ExtendWith(MockitoExtension.class)
+class PeerHealthServiceTest {
+
+    @Mock
+    PeerHttpClient peerHttpClient;
+    @Mock
+    ReactiveExtensionClient client;
+    @Mock
+    PluginSettingsService settingsService;
+    @Mock
+    PeerPurgeService peerPurgeService;
+
+    PeerHealthService service;
+
+    @BeforeEach
+    void setUp() {
+        service = new PeerHealthService(peerHttpClient, client, settingsService, peerPurgeService);
+    }
+
+    @Test
+    void marksDegradedBeforeThreshold() {
+        MeshSettings settings = new MeshSettings();
+        settings.setPeerHealthFailDeleteThreshold(3);
+        when(settingsService.basic()).thenReturn(Mono.just(settings));
+        when(peerHttpClient.getAnonymous(any(), eq("/health"), eq(HealthInfo.class)))
+            .thenReturn(Mono.error(new RuntimeException("timeout")));
+        when(client.update(any(MeshPeer.class))).thenAnswer(inv -> Mono.just(inv.getArgument(0)));
+
+        MeshPeer peer = peer("peer-a", "https://peer.example", "connected", 0);
+
+        StepVerifier.create(service.probe(peer))
+            .assertNext(updated -> {
+                assertEquals("degraded", updated.getSpec().getStatus());
+                assertEquals("1", updated.getMetadata().getAnnotations()
+                    .get(PeerHealthService.FAIL_COUNT_ANNO));
+            })
+            .verifyComplete();
+
+        verify(peerPurgeService, never()).purge(any());
+        verify(client).update(any(MeshPeer.class));
+    }
+
+    @Test
+    void hardDeletesWhenFailCountReachesThreshold() {
+        MeshSettings settings = new MeshSettings();
+        settings.setPeerHealthFailDeleteThreshold(3);
+        when(settingsService.basic()).thenReturn(Mono.just(settings));
+        when(peerHttpClient.getAnonymous(any(), eq("/health"), eq(HealthInfo.class)))
+            .thenReturn(Mono.error(new RuntimeException("gone")));
+        when(peerPurgeService.purge(any(MeshPeer.class))).thenReturn(Mono.empty());
+
+        MeshPeer peer = peer("peer-a", "https://peer.example", "degraded", 2);
+
+        StepVerifier.create(service.probe(peer))
+            .verifyComplete();
+
+        ArgumentCaptor<MeshPeer> captor = ArgumentCaptor.forClass(MeshPeer.class);
+        verify(peerPurgeService).purge(captor.capture());
+        assertEquals("peer-a", captor.getValue().getMetadata().getName());
+        assertEquals("3", captor.getValue().getMetadata().getAnnotations()
+            .get(PeerHealthService.FAIL_COUNT_ANNO));
+        verify(client, never()).update(any());
+    }
+
+    @Test
+    void clearsFailCountOnSuccess() {
+        when(settingsService.basic()).thenReturn(Mono.just(new MeshSettings()));
+        when(peerHttpClient.getAnonymous(eq(URI.create("https://peer.example")), eq("/health"),
+            eq(HealthInfo.class)))
+            .thenReturn(Mono.just(HealthInfo.builder().status("UP").protocolVersion("1").build()));
+        when(client.update(any(MeshPeer.class))).thenAnswer(inv -> Mono.just(inv.getArgument(0)));
+
+        MeshPeer peer = peer("peer-a", "https://peer.example", "degraded", 2);
+
+        StepVerifier.create(service.probe(peer))
+            .assertNext(updated -> {
+                assertEquals("connected", updated.getSpec().getStatus());
+                assertNull(updated.getMetadata().getAnnotations()
+                    .get(PeerHealthService.FAIL_COUNT_ANNO));
+                assertNull(updated.getSpec().getLastError());
+            })
+            .verifyComplete();
+
+        verify(peerPurgeService, never()).purge(any());
+    }
+
+    private static MeshPeer peer(String name, String baseUrl, String status, int failCount) {
+        MeshPeer peer = new MeshPeer();
+        Metadata metadata = new Metadata();
+        metadata.setName(name);
+        metadata.setAnnotations(new HashMap<>());
+        if (failCount > 0) {
+            metadata.getAnnotations().put(PeerHealthService.FAIL_COUNT_ANNO, String.valueOf(failCount));
+        }
+        peer.setMetadata(metadata);
+        MeshPeer.Spec spec = new MeshPeer.Spec();
+        spec.setBaseUrl(baseUrl);
+        spec.setNodeId("node-" + name);
+        spec.setStatus(status);
+        peer.setSpec(spec);
+        return peer;
+    }
+}
