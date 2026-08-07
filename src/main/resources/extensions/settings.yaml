@@ -1,0 +1,66 @@
+apiVersion: v1alpha1
+kind: Setting
+metadata:
+  name: plugin-blog-mesh-settings
+spec:
+  forms:
+    - group: basic
+      label: Blog Mesh 设置
+      formSchema:
+        - $formkit: checkbox
+          name: agreementAccepted
+          label: 已签署知识共享协议
+          value: false
+          help: 正式签署请在 Console「协议与设置」完成；此处仅反映当前状态
+        - $formkit: text
+          name: agreementVersion
+          label: 协议版本
+          value: "1"
+        - $formkit: select
+          name: license
+          label: 对外许可
+          value: CC-BY-4.0
+          options:
+            - label: CC BY 4.0
+              value: CC-BY-4.0
+            - label: CC BY-SA 4.0
+              value: CC-BY-SA-4.0
+            - label: CC BY-NC 4.0
+              value: CC-BY-NC-4.0
+            - label: CC0 1.0
+              value: CC0-1.0
+            - label: 自定义
+              value: custom
+        - $formkit: text
+          name: licenseUrl
+          label: 自定义许可 URL
+          help: license=custom 时填写
+        - $formkit: select
+          name: exposeMode
+          label: 暴露范围
+          value: PUBLIC_ONLY
+          options:
+            - label: 仅公开文章
+              value: PUBLIC_ONLY
+            - label: 全部已发布
+              value: ALL_PUBLISHED
+        - $formkit: checkbox
+          name: meshEnabled
+          label: 启用网格
+          value: false
+          help: 须先签署协议后方可生效
+        - $formkit: number
+          name: syncIntervalMinutes
+          label: 同步间隔（分钟）
+          value: 30
+          min: 1
+        - $formkit: number
+          name: healthIntervalMinutes
+          label: 健康检查间隔（分钟）
+          value: 10
+          min: 1
+        - $formkit: number
+          name: discoveryMaxPeers
+          label: 发现列表上限
+          value: 200
+          min: 1
