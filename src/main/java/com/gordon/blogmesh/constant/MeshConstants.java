@@ -9,6 +9,8 @@ public final class MeshConstants {
     public static final String SETTINGS_GROUP = "basic";
     public static final String DEFAULT_LICENSE = "CC-BY-4.0";
     public static final String AGREEMENT_VERSION = "1";
+    public static final String ANONYMOUS_API_BASE_PATH =
+        "/apis/" + ANONYMOUS_API_GROUP + "/" + API_VERSION;
 
     private MeshConstants() {}
 }

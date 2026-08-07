@@ -1,5 +1,6 @@
 package com.gordon.blogmesh;
 
+import com.gordon.blogmesh.scheduler.MeshScheduler;
 import com.gordon.blogmesh.service.MeshRateLimiterSupport;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -20,6 +21,9 @@ class PluginBlogMeshPluginTest {
 
     @Mock
     MeshRateLimiterSupport rateLimiterSupport;
+
+    @Mock
+    MeshScheduler meshScheduler;
 
     @InjectMocks
     PluginBlogMeshPlugin plugin;

@@ -1,0 +1,12 @@
+package com.gordon.blogmesh.dto;
+
+import lombok.Data;
+
+@Data
+public class MeshSettingsUpdateRequest {
+    private Boolean meshEnabled;
+    private String exposeMode;
+    private Integer syncIntervalMinutes;
+    private Integer healthIntervalMinutes;
+    private Integer discoveryMaxPeers;
+}

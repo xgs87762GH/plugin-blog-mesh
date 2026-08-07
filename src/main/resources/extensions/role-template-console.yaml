@@ -1,0 +1,18 @@
+apiVersion: v1alpha1
+kind: Role
+metadata:
+  name: role-template-blog-mesh-console
+  labels:
+    halo.run/role-template: "true"
+    rbac.authorization.halo.run/aggregate-to-authenticated: "true"
+rules:
+  - apiGroups: ["console.api.blogmesh.halo.run"]
+    resources:
+      - "agreement"
+      - "settings"
+      - "overview"
+      - "peers"
+      - "connections"
+      - "inbounds"
+      - "remote-posts"
+    verbs: ["get", "list", "create", "update", "patch", "delete"]
