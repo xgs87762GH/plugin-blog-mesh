@@ -4,6 +4,7 @@ import com.gordon.blogmesh.extension.InboundConnection;
 import com.gordon.blogmesh.extension.MeshConnection;
 import com.gordon.blogmesh.extension.MeshPeer;
 import com.gordon.blogmesh.extension.RemotePostCard;
+import com.gordon.blogmesh.service.MeshRateLimiterSupport;
 import java.time.Instant;
 import org.springframework.stereotype.Component;
 import run.halo.app.extension.Scheme;
@@ -16,10 +17,13 @@ import run.halo.app.plugin.PluginContext;
 public class PluginBlogMeshPlugin extends BasePlugin {
 
     private final SchemeManager schemeManager;
+    private final MeshRateLimiterSupport rateLimiterSupport;
 
-    public PluginBlogMeshPlugin(PluginContext pluginContext, SchemeManager schemeManager) {
+    public PluginBlogMeshPlugin(PluginContext pluginContext, SchemeManager schemeManager,
+        MeshRateLimiterSupport rateLimiterSupport) {
         super(pluginContext);
         this.schemeManager = schemeManager;
+        this.rateLimiterSupport = rateLimiterSupport;
     }
 
     @Override
@@ -54,6 +58,7 @@ public class PluginBlogMeshPlugin extends BasePlugin {
 
     @Override
     public void stop() {
+        rateLimiterSupport.clear();
         schemeManager.unregister(Scheme.buildFromType(MeshPeer.class));
         schemeManager.unregister(Scheme.buildFromType(MeshConnection.class));
         schemeManager.unregister(Scheme.buildFromType(RemotePostCard.class));

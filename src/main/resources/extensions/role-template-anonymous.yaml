@@ -1,0 +1,12 @@
+apiVersion: v1alpha1
+kind: Role
+metadata:
+  name: role-template-blog-mesh-anonymous
+  labels:
+    halo.run/role-template: "true"
+    halo.run/hidden: "true"
+    rbac.authorization.halo.run/aggregate-to-anonymous: "true"
+rules:
+  - apiGroups: ["anonymous.blogmesh.halo.run"]
+    resources: ["node", "health", "posts", "peers", "connections"]
+    verbs: ["get", "list", "create"]

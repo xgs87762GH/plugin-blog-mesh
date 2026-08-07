@@ -1,5 +1,6 @@
 package com.gordon.blogmesh;
 
+import com.gordon.blogmesh.service.MeshRateLimiterSupport;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -16,6 +17,9 @@ class PluginBlogMeshPluginTest {
 
     @Mock
     SchemeManager schemeManager;
+
+    @Mock
+    MeshRateLimiterSupport rateLimiterSupport;
 
     @InjectMocks
     PluginBlogMeshPlugin plugin;
