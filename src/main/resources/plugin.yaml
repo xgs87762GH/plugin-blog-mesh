@@ -1,0 +1,21 @@
+apiVersion: plugin.halo.run/v1alpha1
+kind: Plugin
+metadata:
+  name: plugin-blog-mesh
+spec:
+  enabled: true
+  requires: ">=2.25.0"
+  author:
+    name: Gordon
+    website: https://github.com/myselfe
+  logo: logo.png
+  homepage: https://github.com/myselfe/plugin-blog-mesh#readme
+  repo: https://github.com/myselfe/plugin-blog-mesh
+  issues: https://github.com/myselfe/plugin-blog-mesh/issues
+  displayName: "Blog Mesh"
+  description: "去中心化博客网格：Gossip 发现、元数据同步、协议门禁"
+  settingName: plugin-blog-mesh-settings
+  configMapName: plugin-blog-mesh-configmap
+  license:
+    - name: "GPL-3.0"
+      url: "https://github.com/myselfe/plugin-blog-mesh/blob/main/LICENSE"
