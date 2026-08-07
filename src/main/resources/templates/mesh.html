@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="zh-CN" xmlns:th="https://www.thymeleaf.org">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title th:text="${title} ?: '网格文章'">网格文章</title>
+  <style>
+    :root {
+      --bm-bg: #f6f3ee;
+      --bm-ink: #1c1917;
+      --bm-muted: #78716c;
+      --bm-line: #e7e5e4;
+      --bm-accent: #0f766e;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Iowan Old Style", "Palatino Linotype", Palatino, "Songti SC", serif;
+      background:
+        radial-gradient(circle at top left, rgba(15, 118, 110, 0.08), transparent 40%),
+        linear-gradient(180deg, #faf8f5, var(--bm-bg));
+      color: var(--bm-ink);
+      line-height: 1.6;
+    }
+    .wrap {
+      max-width: 860px;
+      margin: 0 auto;
+      padding: 48px 20px 80px;
+    }
+    h1 {
+      font-size: clamp(2rem, 4vw, 2.75rem);
+      margin: 0 0 8px;
+      letter-spacing: -0.02em;
+    }
+    .lead {
+      color: var(--bm-muted);
+      margin: 0 0 36px;
+    }
+    .post {
+      padding: 24px 0;
+      border-top: 1px solid var(--bm-line);
+    }
+    .post:last-child { border-bottom: 1px solid var(--bm-line); }
+    .post h2 {
+      margin: 0 0 8px;
+      font-size: 1.35rem;
+    }
+    .meta {
+      font-size: 0.9rem;
+      color: var(--bm-muted);
+      margin-bottom: 10px;
+    }
+    .summary {
+      margin: 0 0 14px;
+    }
+    .cover {
+      display: block;
+      width: 100%;
+      max-height: 280px;
+      object-fit: cover;
+      margin: 0 0 14px;
+      border-radius: 4px;
+    }
+    .link {
+      color: var(--bm-accent);
+      text-decoration: none;
+      font-weight: 600;
+    }
+    .link:hover { text-decoration: underline; }
+    .empty {
+      padding: 40px 0;
+      color: var(--bm-muted);
+      border-top: 1px solid var(--bm-line);
+    }
+  </style>
+</head>
+<body>
+<main class="wrap">
+  <h1 th:text="${title} ?: '网格文章'">网格文章</h1>
+  <p class="lead">来自已连接 Blog Mesh 站点的文章卡片，点击跳转原文。</p>
+
+  <div th:if="${#lists.isEmpty(posts)}" class="empty">暂无可见的远程文章。请在 Console 连接对端并打开「前台显示」。</div>
+
+  <article class="post" th:each="post : ${posts}">
+    <img class="cover"
+         th:if="${post.spec != null and post.spec.cover != null and !#strings.isEmpty(post.spec.cover)}"
+         th:src="${post.spec.cover}"
+         th:alt="${post.spec.title}"/>
+    <h2 th:text="${post.spec?.title} ?: 'Untitled'">Untitled</h2>
+    <div class="meta">
+      <span th:text="${post.spec?.peerDisplayName} ?: post.spec?.peerNodeId">来源站</span>
+      <span th:if="${post.spec?.license}"> · </span>
+      <span th:if="${post.spec?.license}" th:text="${post.spec.license}">CC-BY-4.0</span>
+      <span th:if="${post.spec?.publishedAt}"> · </span>
+      <span th:if="${post.spec?.publishedAt}" th:text="${#temporals.format(post.spec.publishedAt, 'yyyy-MM-dd')}">2026-01-01</span>
+    </div>
+    <p class="summary" th:if="${post.spec?.summary}" th:text="${post.spec.summary}">摘要</p>
+    <a class="link"
+       th:href="${post.spec?.permalink}"
+       target="_blank"
+       rel="noopener noreferrer">查看原文</a>
+  </article>
+</main>
+</body>
+</html>
