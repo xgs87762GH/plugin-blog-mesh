@@ -19,7 +19,9 @@ import {
   VTag,
 } from '@halo-dev/components'
 import {
+  isActiveConnection,
   meshConsoleApi,
+  peerFailCount,
   type InboundConnection,
   type MeshOverview,
   type MeshPeer,
@@ -31,7 +33,9 @@ const peers = ref<MeshPeer[]>([])
 const inbounds = ref<InboundConnection[]>([])
 const displayMap = ref<Record<string, boolean>>({})
 
-const connectedPeers = computed(() => peers.value.filter((p) => p.spec?.status === 'connected'))
+const connectedPeers = computed(() =>
+  peers.value.filter((p) => isActiveConnection(p.spec?.status)),
+)
 const meshReady = computed(
   () => !!overview.value?.node?.agreementAccepted && !!overview.value?.node?.meshEnabled,
 )
@@ -84,6 +88,16 @@ async function disconnect(name: string) {
   }
 }
 
+async function blockPeer(name: string) {
+  try {
+    await meshConsoleApi.blockPeer(name)
+    Toast.success('已屏蔽')
+    await load()
+  } catch {
+    Toast.error('屏蔽失败')
+  }
+}
+
 async function toggleDisplay(name: string, enabled: boolean) {
   displayMap.value = { ...displayMap.value, [name]: enabled }
   try {
@@ -123,8 +137,11 @@ onMounted(load)
 
     <div class="plugin-blog-mesh-stats">
       <div class="plugin-blog-mesh-stat">
-        <div class="plugin-blog-mesh-stat__value">{{ connectedPeers.length }}</div>
-        <div class="plugin-blog-mesh-stat__label">已连接</div>
+        <div class="plugin-blog-mesh-stat__value">
+          {{ overview?.activeConnectionCount ?? connectedPeers.length }}
+          <span class="plugin-blog-mesh-muted">/ {{ overview?.maxConnectPeers ?? 200 }}</span>
+        </div>
+        <div class="plugin-blog-mesh-stat__label">已连接 / 上限</div>
       </div>
       <div class="plugin-blog-mesh-stat">
         <div class="plugin-blog-mesh-stat__value">{{ inbounds.length }}</div>
@@ -195,12 +212,17 @@ onMounted(load)
               :description="peer.spec?.baseUrl"
             >
               <template #extra>
-                <VStatusDot state="success" text="已连接" />
+                <VSpace>
+                  <VStatusDot
+                    :state="peerFailCount(peer) > 0 ? 'warning' : 'success'"
+                    :text="peerFailCount(peer) > 0 ? `亚健康(${peerFailCount(peer)})` : '已连接'"
+                  />
+                </VSpace>
               </template>
             </VEntityField>
           </template>
           <template #end>
-            <VEntityField width="320px">
+            <VEntityField width="360px">
               <div class="plugin-blog-mesh-actions-inline">
                 <div class="plugin-blog-mesh-actions-inline">
                   <VSwitch
@@ -210,8 +232,9 @@ onMounted(load)
                   <span class="plugin-blog-mesh-muted">前台显示</span>
                 </div>
                 <VButton size="sm" @click="syncPeer(peer.metadata.name)">同步</VButton>
-                <VButton size="sm" type="danger" @click="disconnect(peer.metadata.name)">
-                  断开
+                <VButton size="sm" @click="disconnect(peer.metadata.name)">断开</VButton>
+                <VButton size="sm" type="danger" @click="blockPeer(peer.metadata.name)">
+                  屏蔽
                 </VButton>
               </div>
             </VEntityField>

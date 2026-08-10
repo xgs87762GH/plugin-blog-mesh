@@ -22,7 +22,7 @@ public class MeshPeer extends AbstractExtension {
         private String baseUrl;
         private String nodeId;
         private String displayName;
-        /** {@link com.gordon.blogmesh.constant.PeerStatus} */
+/** discovered | connected | blocked（亚健康用 fail-count，不单独占 status） */
         private String status;
         /** {@link com.gordon.blogmesh.constant.PeerSource} */
         private String source;

@@ -29,6 +29,8 @@ public class MeshSettings {
     private String nodeId;
     /** 健康检查连续失败达到该次数后硬删除节点及其文章，默认 3 */
     private Integer peerHealthFailDeleteThreshold = 3;
+    /** 最大已连接博客数（discovered/blocked 不计），默认 200 */
+    private Integer maxConnectPeers = 200;
 
     public boolean isAgreementAccepted() {
         return Boolean.TRUE.equals(agreementAccepted);
@@ -59,5 +61,12 @@ public class MeshSettings {
             return 3;
         }
         return Math.min(peerHealthFailDeleteThreshold, 50);
+    }
+
+    public int safeMaxConnectPeers() {
+        if (maxConnectPeers == null || maxConnectPeers < 1) {
+            return 200;
+        }
+        return Math.min(maxConnectPeers, 500);
     }
 }

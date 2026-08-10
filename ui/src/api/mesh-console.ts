@@ -12,6 +12,7 @@ export type MeshSettings = {
   healthIntervalMinutes?: number
   discoveryMaxPeers?: number
   peerHealthFailDeleteThreshold?: number
+  maxConnectPeers?: number
   allowPrivateNetwork?: boolean
   publicBaseUrl?: string
 }
@@ -36,6 +37,8 @@ export type MeshOverview = {
   allowPrivateNetwork?: boolean
   discoveryMaxPeers?: number
   peerHealthFailDeleteThreshold?: number
+  maxConnectPeers?: number
+  activeConnectionCount?: number
   publicBaseUrl?: string
   remotePostCount?: number
 }
@@ -43,7 +46,10 @@ export type MeshOverview = {
 export type MeshPeer = {
   apiVersion?: string
   kind?: string
-  metadata: { name: string }
+  metadata: {
+    name: string
+    annotations?: Record<string, string>
+  }
   spec?: {
     baseUrl?: string
     nodeId?: string
@@ -102,6 +108,19 @@ export type PageResult<T> = {
   total: number
 }
 
+export const FAIL_COUNT_ANNO = 'blogmesh.halo.run/fail-count'
+
+export function peerFailCount(peer: MeshPeer): number {
+  const raw = peer.metadata?.annotations?.[FAIL_COUNT_ANNO]
+  if (!raw) return 0
+  const n = Number.parseInt(raw, 10)
+  return Number.isFinite(n) ? n : 0
+}
+
+export function isActiveConnection(status?: string): boolean {
+  return status === 'connected' || status === 'degraded' || status === 'offline'
+}
+
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const { axiosInstance } = await import('@halo-dev/api-client')
   const response = await axiosInstance.request<T>({
@@ -126,6 +145,8 @@ export const meshConsoleApi = {
     syncIntervalMinutes?: number
     healthIntervalMinutes?: number
     discoveryMaxPeers?: number
+    peerHealthFailDeleteThreshold?: number
+    maxConnectPeers?: number
     allowPrivateNetwork?: boolean
     publicBaseUrl?: string
   }) {
@@ -145,6 +166,12 @@ export const meshConsoleApi = {
   },
   disconnect(name: string) {
     return request<void>('POST', `/peers/${encodeURIComponent(name)}/disconnect`)
+  },
+  blockPeer(name: string) {
+    return request<MeshPeer>('POST', `/peers/${encodeURIComponent(name)}/block`)
+  },
+  unblockPeer(name: string) {
+    return request<MeshPeer>('POST', `/peers/${encodeURIComponent(name)}/unblock`)
   },
   patchConnection(name: string, displayEnabled: boolean) {
     return request<MeshConnection>('PATCH', `/connections/${encodeURIComponent(name)}`, {

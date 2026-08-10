@@ -34,6 +34,8 @@ public class PeerConnectService {
     private final PostSyncService postSyncService;
     private final PluginSettingsService settingsService;
     private final PeerPurgeService peerPurgeService;
+    private final PeerModerationService peerModerationService;
+    private final ConnectionQuotaService connectionQuotaService;
 
     public Mono<MeshConnection> connect(String rawBaseUrl) {
         return settingsService.basic().flatMap(settings -> {
@@ -43,11 +45,11 @@ public class PeerConnectService {
             } catch (IllegalArgumentException e) {
                 return Mono.error(new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage()));
             }
-            return doConnect(base);
+            return doConnect(base, settings);
         });
     }
 
-    private Mono<MeshConnection> doConnect(URI base) {
+    private Mono<MeshConnection> doConnect(URI base, com.gordon.blogmesh.config.MeshSettings settings) {
         return Mono.zip(
                 peerHttpClient.getAnonymous(base, MeshConstants.PATH_NODE, NodeInfo.class),
                 peerHttpClient.getAnonymous(base, MeshConstants.PATH_HEALTH, HealthInfo.class),
@@ -65,7 +67,9 @@ public class PeerConnectService {
                     return Mono.error(e);
                 }
                 String peerName = MeshNames.peerName(remote.getNodeId());
-                return upsertPeer(peerName, remote, base.toString(), PeerSource.MANUAL.value())
+                return peerModerationService.rejectIfBlocked(peerName)
+                    .then(connectionQuotaService.requireAvailableSlot(peerName, settings))
+                    .then(upsertPeer(peerName, remote, base.toString(), PeerSource.MANUAL.value()))
                     .flatMap(peer -> upsertConnection(peerName, remote.getNodeId())
                         .flatMap(conn -> acknowledgeInbound(base, local, peerName)
                             .then(postSyncService.syncPeer(peer))

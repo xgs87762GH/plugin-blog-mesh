@@ -11,6 +11,7 @@ const tabs = [
   { id: 'BlogMeshMy', label: '我的网格' },
   { id: 'BlogMeshDiscovery', label: '发现' },
   { id: 'BlogMeshPosts', label: '远程卡片' },
+  { id: 'BlogMeshAbout', label: '介绍' },
   { id: 'BlogMeshSettings', label: '协议与设置' },
 ]
 

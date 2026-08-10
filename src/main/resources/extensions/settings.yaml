@@ -71,6 +71,13 @@ spec:
           min: 1
           max: 50
           help: 连续探活失败达到该次数后，删除该节点及其缓存文章与连接
+        - $formkit: number
+          name: maxConnectPeers
+          label: 最大连接博客数
+          value: 200
+          min: 1
+          max: 500
+          help: 仅统计已连接（connected）；发现列表、已屏蔽、已硬删不计入
         - $formkit: checkbox
           name: allowPrivateNetwork
           label: 允许私网/回环对端（仅联调）

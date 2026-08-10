@@ -18,7 +18,8 @@ import reactor.core.publisher.Mono;
 import run.halo.app.extension.ReactiveExtensionClient;
 
 /**
- * Probe peers periodically. After N consecutive failures → hard delete peer + cascade articles.
+ * Probe peers periodically. Failures bump fail-count while status stays connected;
+ * after N consecutive failures → hard delete peer + cascade articles.
  */
 @Service
 @RequiredArgsConstructor
@@ -40,6 +41,9 @@ public class PeerHealthService {
         if (peer == null || peer.getSpec() == null || !StringUtils.hasText(peer.getSpec().getBaseUrl())) {
             return Mono.justOrEmpty(peer);
         }
+        if (PeerStatus.isBlocked(peer.getSpec().getStatus())) {
+            return Mono.just(peer);
+        }
         URI base = URI.create(peer.getSpec().getBaseUrl());
         return peerHttpClient.getAnonymous(base, MeshConstants.PATH_HEALTH, HealthInfo.class)
             .flatMap(health -> onSuccess(peer, health))
@@ -54,8 +58,7 @@ public class PeerHealthService {
         MeshPeer.Spec spec = peer.getSpec();
         spec.setLastHealthAt(Instant.now());
         spec.setLastError(null);
-        String previous = spec.getStatus();
-        if (PeerStatus.isRecoverableToConnected(previous)) {
+        if (PeerStatus.countsTowardConnectionLimit(spec.getStatus())) {
             spec.setStatus(PeerStatus.CONNECTED.value());
         }
         clearFailCount(peer);
@@ -73,13 +76,17 @@ public class PeerHealthService {
         if (fails >= threshold) {
             return peerPurgeService.purge(peer).then(Mono.empty());
         }
-        if (!PeerStatus.isDiscovered(spec.getStatus())) {
-            spec.setStatus(PeerStatus.DEGRADED.value());
+        // Keep lifecycle status; only connected peers stay connected (legacy degraded → connected)
+        if (PeerStatus.countsTowardConnectionLimit(spec.getStatus())) {
+            spec.setStatus(PeerStatus.CONNECTED.value());
         }
         return client.update(peer);
     }
 
-    private int readFailCount(MeshPeer peer) {
+    public static int readFailCount(MeshPeer peer) {
+        if (peer == null || peer.getMetadata() == null) {
+            return 0;
+        }
         Map<String, String> ann = peer.getMetadata().getAnnotations();
         if (ann == null || !ann.containsKey(FAIL_COUNT_ANNO)) {
             return 0;

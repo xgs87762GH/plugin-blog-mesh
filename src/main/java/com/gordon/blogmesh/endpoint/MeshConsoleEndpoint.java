@@ -9,9 +9,11 @@ import com.gordon.blogmesh.dto.ConnectPeerRequest;
 import com.gordon.blogmesh.dto.DisplayEnabledPatch;
 import com.gordon.blogmesh.dto.MeshSettingsUpdateRequest;
 import com.gordon.blogmesh.dto.NodeInfo;
+import com.gordon.blogmesh.service.ConnectionQuotaService;
 import com.gordon.blogmesh.service.MeshPeerQueryService;
 import com.gordon.blogmesh.service.NodeIdentityService;
 import com.gordon.blogmesh.service.PeerConnectService;
+import com.gordon.blogmesh.service.PeerModerationService;
 import com.gordon.blogmesh.service.PostSyncService;
 import com.gordon.blogmesh.service.RemotePostQueryService;
 import java.time.Instant;
@@ -40,6 +42,8 @@ public class MeshConsoleEndpoint implements CustomEndpoint {
     private final PostSyncService postSyncService;
     private final RemotePostQueryService remotePostQueryService;
     private final MeshPeerQueryService meshPeerQueryService;
+    private final PeerModerationService peerModerationService;
+    private final ConnectionQuotaService connectionQuotaService;
 
     @Override
     public RouterFunction<ServerResponse> endpoint() {
@@ -58,6 +62,10 @@ public class MeshConsoleEndpoint implements CustomEndpoint {
                 b -> b.operationId("syncMeshPeer").tag("ConsoleBlogMesh"))
             .POST("/peers/{name}/disconnect", this::disconnect,
                 b -> b.operationId("disconnectMeshPeer").tag("ConsoleBlogMesh"))
+            .POST("/peers/{name}/block", this::blockPeer,
+                b -> b.operationId("blockMeshPeer").tag("ConsoleBlogMesh"))
+            .POST("/peers/{name}/unblock", this::unblockPeer,
+                b -> b.operationId("unblockMeshPeer").tag("ConsoleBlogMesh"))
             .PATCH("/connections/{name}", accept(MediaType.APPLICATION_JSON), this::patchConnection,
                 b -> b.operationId("patchMeshConnection").tag("ConsoleBlogMesh"))
             .GET("/inbounds", this::listInbounds,
@@ -123,6 +131,9 @@ public class MeshConsoleEndpoint implements CustomEndpoint {
                 if (body.getPeerHealthFailDeleteThreshold() != null) {
                     settings.setPeerHealthFailDeleteThreshold(body.getPeerHealthFailDeleteThreshold());
                 }
+                if (body.getMaxConnectPeers() != null) {
+                    settings.setMaxConnectPeers(body.getMaxConnectPeers());
+                }
                 return settings;
             }))
             .flatMap(s -> ServerResponse.ok().contentType(MediaType.APPLICATION_JSON).bodyValue(s));
@@ -132,7 +143,8 @@ public class MeshConsoleEndpoint implements CustomEndpoint {
         return Mono.zip(
                 nodeIdentityService.buildNodeInfo(),
                 settingsService.basic(),
-                remotePostQueryService.countActive()
+                remotePostQueryService.countActive(),
+                connectionQuotaService.countActiveConnections()
             )
             .map(tuple -> {
                 Map<String, Object> body = new HashMap<>();
@@ -142,6 +154,8 @@ public class MeshConsoleEndpoint implements CustomEndpoint {
                 body.put("discoveryMaxPeers", tuple.getT2().safeDiscoveryMaxPeers());
                 body.put("peerHealthFailDeleteThreshold",
                     tuple.getT2().safePeerHealthFailDeleteThreshold());
+                body.put("maxConnectPeers", tuple.getT2().safeMaxConnectPeers());
+                body.put("activeConnectionCount", tuple.getT4());
                 body.put("publicBaseUrl", tuple.getT2().getPublicBaseUrl() == null
                     ? "" : tuple.getT2().getPublicBaseUrl());
                 body.put("remotePostCount", tuple.getT3());
@@ -190,6 +204,16 @@ public class MeshConsoleEndpoint implements CustomEndpoint {
     private Mono<ServerResponse> disconnect(ServerRequest request) {
         return peerConnectService.disconnect(request.pathVariable("name"))
             .then(ServerResponse.ok().build());
+    }
+
+    private Mono<ServerResponse> blockPeer(ServerRequest request) {
+        return peerModerationService.block(request.pathVariable("name"))
+            .flatMap(peer -> ServerResponse.ok().contentType(MediaType.APPLICATION_JSON).bodyValue(peer));
+    }
+
+    private Mono<ServerResponse> unblockPeer(ServerRequest request) {
+        return peerModerationService.unblock(request.pathVariable("name"))
+            .flatMap(peer -> ServerResponse.ok().contentType(MediaType.APPLICATION_JSON).bodyValue(peer));
     }
 
     private Mono<ServerResponse> patchConnection(ServerRequest request) {

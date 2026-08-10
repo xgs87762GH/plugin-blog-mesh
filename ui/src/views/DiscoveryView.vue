@@ -15,7 +15,12 @@ import {
   VStatusDot,
   VTag,
 } from '@halo-dev/components'
-import { meshConsoleApi, type MeshOverview, type MeshPeer } from '@/api/mesh-console'
+import {
+  isActiveConnection,
+  meshConsoleApi,
+  type MeshOverview,
+  type MeshPeer,
+} from '@/api/mesh-console'
 
 const loading = ref(true)
 const connecting = ref(false)
@@ -27,19 +32,14 @@ const meshOpen = computed(
   () => !!overview.value?.node?.agreementAccepted && !!overview.value?.node?.meshEnabled,
 )
 
-const discovered = computed(() => peers.value.filter((p) => p.spec?.status !== 'connected'))
-const connected = computed(() => peers.value.filter((p) => p.spec?.status === 'connected'))
+const discovered = computed(() => peers.value.filter((p) => p.spec?.status === 'discovered'))
+const blocked = computed(() => peers.value.filter((p) => p.spec?.status === 'blocked'))
+const connected = computed(() => peers.value.filter((p) => isActiveConnection(p.spec?.status)))
 
 function sourceLabel(source?: string) {
   if (source === 'gossip') return 'Gossip'
   if (source === 'manual') return '手动'
   return source || '—'
-}
-
-function statusState(status?: string) {
-  if (status === 'connected') return 'success'
-  if (status === 'error') return 'error'
-  return 'default'
 }
 
 async function load() {
@@ -70,6 +70,26 @@ async function connect(url: string) {
     Toast.error(extractError(e) || '连接失败，请检查地址与对端协议状态')
   } finally {
     connecting.value = false
+  }
+}
+
+async function blockPeer(name: string) {
+  try {
+    await meshConsoleApi.blockPeer(name)
+    Toast.success('已屏蔽')
+    await load()
+  } catch (e: unknown) {
+    Toast.error(extractError(e) || '屏蔽失败')
+  }
+}
+
+async function unblockPeer(name: string) {
+  try {
+    await meshConsoleApi.unblockPeer(name)
+    Toast.success('已取消屏蔽')
+    await load()
+  } catch (e: unknown) {
+    Toast.error(extractError(e) || '取消屏蔽失败')
   }
 }
 
@@ -105,28 +125,29 @@ onMounted(load)
     <div class="plugin-blog-mesh-stats">
       <div class="plugin-blog-mesh-stat">
         <div class="plugin-blog-mesh-stat__value">{{ discovered.length }}</div>
-        <div class="plugin-blog-mesh-stat__label">发现（未连接）</div>
+        <div class="plugin-blog-mesh-stat__label">仅发现</div>
       </div>
       <div class="plugin-blog-mesh-stat">
-        <div class="plugin-blog-mesh-stat__value">{{ connected.length }}</div>
-        <div class="plugin-blog-mesh-stat__label">已连接</div>
+        <div class="plugin-blog-mesh-stat__value">
+          {{ overview?.activeConnectionCount ?? connected.length }}
+          <span class="plugin-blog-mesh-muted">/ {{ overview?.maxConnectPeers ?? 200 }}</span>
+        </div>
+        <div class="plugin-blog-mesh-stat__label">已连接 / 上限</div>
+      </div>
+      <div class="plugin-blog-mesh-stat">
+        <div class="plugin-blog-mesh-stat__value">{{ blocked.length }}</div>
+        <div class="plugin-blog-mesh-stat__label">已屏蔽</div>
       </div>
       <div class="plugin-blog-mesh-stat">
         <div class="plugin-blog-mesh-stat__value">{{ overview?.discoveryMaxPeers ?? 200 }}</div>
         <div class="plugin-blog-mesh-stat__label">发现上限</div>
       </div>
-      <div class="plugin-blog-mesh-stat">
-        <div class="plugin-blog-mesh-stat__value">
-          {{ overview?.allowPrivateNetwork ? '开' : '关' }}
-        </div>
-        <div class="plugin-blog-mesh-stat__label">私网联调</div>
-      </div>
     </div>
 
     <VCard title="手动添加对端">
       <p class="plugin-blog-mesh-muted" style="margin-bottom: 0.75rem">
-        冷启动需手动填写第一个对端。Gossip 只会进入发现列表，不会自动连接。Docker 联调请填
-        <code>http://halo-b:8090</code>，并开启「允许私网」。
+        冷启动需手动填写第一个对端。Gossip 只会进入发现列表，不会自动连接。达到连接上限后无法再连新站。
+        <RouterLink class="plugin-blog-mesh-link" :to="{ name: 'BlogMeshAbout' }">状态说明 →</RouterLink>
       </p>
       <div class="plugin-blog-mesh-toolbar">
         <div class="plugin-blog-mesh-toolbar__grow">
@@ -164,28 +185,50 @@ onMounted(load)
             >
               <template #extra>
                 <VSpace>
-                  <VStatusDot
-                    :state="statusState(peer.spec?.status)"
-                    :text="peer.spec?.status === 'discovered' ? '仅发现' : peer.spec?.status || '未知'"
-                  />
+                  <VStatusDot state="default" text="仅发现" />
                   <VTag>{{ sourceLabel(peer.spec?.source) }}</VTag>
                 </VSpace>
               </template>
             </VEntityField>
-            <p v-if="peer.spec?.lastError" class="plugin-blog-mesh-muted" style="color: #d4380d">
-              {{ peer.spec.lastError }}
-            </p>
+          </template>
+          <template #end>
+            <VEntityField width="200px">
+              <div class="plugin-blog-mesh-actions-inline">
+                <VButton
+                  size="sm"
+                  type="primary"
+                  :disabled="!meshOpen || !peer.spec?.baseUrl"
+                  @click="connect(peer.spec?.baseUrl || '')"
+                >
+                  连接
+                </VButton>
+                <VButton size="sm" type="danger" @click="blockPeer(peer.metadata.name)">
+                  屏蔽
+                </VButton>
+              </div>
+            </VEntityField>
+          </template>
+        </VEntity>
+      </VEntityContainer>
+    </VCard>
+
+    <VCard :title="`已屏蔽（${blocked.length}）`">
+      <VEmpty v-if="blocked.length === 0" title="暂无屏蔽" message="屏蔽后不占连接名额，也无法再连接。" />
+      <VEntityContainer v-else>
+        <VEntity v-for="peer in blocked" :key="peer.metadata.name">
+          <template #start>
+            <VEntityField
+              :title="peer.spec?.displayName || peer.metadata.name"
+              :description="peer.spec?.baseUrl"
+            >
+              <template #extra>
+                <VStatusDot state="error" text="已屏蔽" />
+              </template>
+            </VEntityField>
           </template>
           <template #end>
             <VEntityField width="120px">
-              <VButton
-                size="sm"
-                type="primary"
-                :disabled="!meshOpen || !peer.spec?.baseUrl"
-                @click="connect(peer.spec?.baseUrl || '')"
-              >
-                连接
-              </VButton>
+              <VButton size="sm" @click="unblockPeer(peer.metadata.name)">取消屏蔽</VButton>
             </VEntityField>
           </template>
         </VEntity>

@@ -46,7 +46,7 @@ class PeerHealthServiceTest {
     }
 
     @Test
-    void marksDegradedBeforeThreshold() {
+    void keepsConnectedAndBumpsFailCountBeforeThreshold() {
         MeshSettings settings = new MeshSettings();
         settings.setPeerHealthFailDeleteThreshold(3);
         when(settingsService.basic()).thenReturn(Mono.just(settings));
@@ -58,7 +58,7 @@ class PeerHealthServiceTest {
 
         StepVerifier.create(service.probe(peer))
             .assertNext(updated -> {
-                assertEquals("degraded", updated.getSpec().getStatus());
+                assertEquals("connected", updated.getSpec().getStatus());
                 assertEquals("1", updated.getMetadata().getAnnotations()
                     .get(PeerHealthService.FAIL_COUNT_ANNO));
             })
@@ -77,7 +77,7 @@ class PeerHealthServiceTest {
             .thenReturn(Mono.error(new RuntimeException("gone")));
         when(peerPurgeService.purge(any(MeshPeer.class))).thenReturn(Mono.empty());
 
-        MeshPeer peer = peer("peer-a", "https://peer.example", "degraded", 2);
+        MeshPeer peer = peer("peer-a", "https://peer.example", "connected", 2);
 
         StepVerifier.create(service.probe(peer))
             .verifyComplete();
@@ -91,7 +91,7 @@ class PeerHealthServiceTest {
     }
 
     @Test
-    void clearsFailCountOnSuccess() {
+    void clearsFailCountOnSuccessAndNormalizesLegacyDegraded() {
         when(settingsService.basic()).thenReturn(Mono.just(new MeshSettings()));
         when(peerHttpClient.getAnonymous(eq(URI.create("https://peer.example")), eq("/health"),
             eq(HealthInfo.class)))
@@ -110,6 +110,15 @@ class PeerHealthServiceTest {
             .verifyComplete();
 
         verify(peerPurgeService, never()).purge(any());
+    }
+
+    @Test
+    void skipsBlockedPeers() {
+        MeshPeer peer = peer("peer-a", "https://peer.example", "blocked", 0);
+        StepVerifier.create(service.probe(peer, new MeshSettings()))
+            .assertNext(p -> assertEquals("blocked", p.getSpec().getStatus()))
+            .verifyComplete();
+        verify(peerHttpClient, never()).getAnonymous(any(), any(), any(Class.class));
     }
 
     private static MeshPeer peer(String name, String baseUrl, String status, int failCount) {

@@ -47,13 +47,18 @@ class PeerConnectServiceTest {
     PostSyncService postSyncService;
     @Mock
     PeerPurgeService peerPurgeService;
+    @Mock
+    PeerModerationService peerModerationService;
+    @Mock
+    ConnectionQuotaService connectionQuotaService;
 
     PeerConnectService service;
 
     @BeforeEach
     void setUp() {
         service = new PeerConnectService(ssrfGuard, peerHttpClient, nodeIdentityService, client,
-            postSyncService, settingsService, peerPurgeService);
+            postSyncService, settingsService, peerPurgeService, peerModerationService,
+            connectionQuotaService);
     }
 
     @Test
@@ -128,6 +133,8 @@ class PeerConnectServiceTest {
             });
         when(client.update(any(MeshConnection.class))).thenAnswer(inv -> Mono.just(inv.getArgument(0)));
         when(postSyncService.syncPeer(any())).thenReturn(Mono.empty());
+        when(peerModerationService.rejectIfBlocked(any())).thenReturn(Mono.empty());
+        when(connectionQuotaService.requireAvailableSlot(any(), any())).thenReturn(Mono.empty());
 
         StepVerifier.create(service.connect("https://peer.example"))
             .assertNext(conn -> {
