@@ -17,4 +17,9 @@ public class PostCardDto {
     private String permalink;
     private Instant publishedAt;
     private Instant updatedAt;
+    /** Optional; null when peer/Counter does not provide. */
+    private Integer visitCount;
+    private Integer upvoteCount;
+    private Integer commentCount;
+    private String license;
 }

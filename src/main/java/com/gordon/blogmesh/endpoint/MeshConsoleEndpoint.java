@@ -11,10 +11,12 @@ import com.gordon.blogmesh.dto.MeshSettingsUpdateRequest;
 import com.gordon.blogmesh.dto.NodeInfo;
 import com.gordon.blogmesh.service.ConnectionQuotaService;
 import com.gordon.blogmesh.service.MeshPeerQueryService;
+import com.gordon.blogmesh.service.MeshSyncOrchestrator;
 import com.gordon.blogmesh.service.NodeIdentityService;
 import com.gordon.blogmesh.service.PeerConnectService;
+import com.gordon.blogmesh.service.PeerGravestoneService;
 import com.gordon.blogmesh.service.PeerModerationService;
-import com.gordon.blogmesh.service.PostSyncService;
+import com.gordon.blogmesh.service.PeerPurgeService;
 import com.gordon.blogmesh.service.RemotePostQueryService;
 import java.time.Instant;
 import java.util.HashMap;
@@ -39,11 +41,13 @@ public class MeshConsoleEndpoint implements CustomEndpoint {
     private final PluginSettingsService settingsService;
     private final NodeIdentityService nodeIdentityService;
     private final PeerConnectService peerConnectService;
-    private final PostSyncService postSyncService;
+    private final MeshSyncOrchestrator meshSyncOrchestrator;
     private final RemotePostQueryService remotePostQueryService;
     private final MeshPeerQueryService meshPeerQueryService;
     private final PeerModerationService peerModerationService;
     private final ConnectionQuotaService connectionQuotaService;
+    private final PeerPurgeService peerPurgeService;
+    private final PeerGravestoneService peerGravestoneService;
 
     @Override
     public RouterFunction<ServerResponse> endpoint() {
@@ -66,6 +70,12 @@ public class MeshConsoleEndpoint implements CustomEndpoint {
                 b -> b.operationId("blockMeshPeer").tag("ConsoleBlogMesh"))
             .POST("/peers/{name}/unblock", this::unblockPeer,
                 b -> b.operationId("unblockMeshPeer").tag("ConsoleBlogMesh"))
+            .DELETE("/peers/{name}", this::deletePeer,
+                b -> b.operationId("deleteMeshPeer").tag("ConsoleBlogMesh"))
+            .POST("/discovery/refresh", this::refreshDiscovery,
+                b -> b.operationId("refreshMeshDiscovery").tag("ConsoleBlogMesh"))
+            .GET("/connections", this::listConnections,
+                b -> b.operationId("listMeshConnections").tag("ConsoleBlogMesh"))
             .PATCH("/connections/{name}", accept(MediaType.APPLICATION_JSON), this::patchConnection,
                 b -> b.operationId("patchMeshConnection").tag("ConsoleBlogMesh"))
             .GET("/inbounds", this::listInbounds,
@@ -131,6 +141,12 @@ public class MeshConsoleEndpoint implements CustomEndpoint {
                 if (body.getPeerHealthFailDeleteThreshold() != null) {
                     settings.setPeerHealthFailDeleteThreshold(body.getPeerHealthFailDeleteThreshold());
                 }
+                if (body.getPeerUnhealthyRetainDays() != null) {
+                    settings.setPeerUnhealthyRetainDays(body.getPeerUnhealthyRetainDays());
+                }
+                if (body.getPeerGravestoneRetainDays() != null) {
+                    settings.setPeerGravestoneRetainDays(body.getPeerGravestoneRetainDays());
+                }
                 if (body.getMaxConnectPeers() != null) {
                     settings.setMaxConnectPeers(body.getMaxConnectPeers());
                 }
@@ -154,7 +170,10 @@ public class MeshConsoleEndpoint implements CustomEndpoint {
                 body.put("discoveryMaxPeers", tuple.getT2().safeDiscoveryMaxPeers());
                 body.put("peerHealthFailDeleteThreshold",
                     tuple.getT2().safePeerHealthFailDeleteThreshold());
+                body.put("peerUnhealthyRetainDays", tuple.getT2().safePeerUnhealthyRetainDays());
                 body.put("maxConnectPeers", tuple.getT2().safeMaxConnectPeers());
+                body.put("syncIntervalMinutes", tuple.getT2().safeSyncIntervalMinutes());
+                body.put("healthIntervalMinutes", tuple.getT2().safeHealthIntervalMinutes());
                 body.put("activeConnectionCount", tuple.getT4());
                 body.put("publicBaseUrl", tuple.getT2().getPublicBaseUrl() == null
                     ? "" : tuple.getT2().getPublicBaseUrl());
@@ -197,8 +216,18 @@ public class MeshConsoleEndpoint implements CustomEndpoint {
     private Mono<ServerResponse> syncPeer(ServerRequest request) {
         String name = request.pathVariable("name");
         return meshPeerQueryService.requirePeer(name)
-            .flatMap(postSyncService::syncPeer)
+            .flatMap(meshSyncOrchestrator::syncPeerWithGossip)
             .then(ServerResponse.ok().build());
+    }
+
+    private Mono<ServerResponse> refreshDiscovery(ServerRequest request) {
+        return meshSyncOrchestrator.refreshDiscovery()
+            .flatMap(body -> ServerResponse.ok().contentType(MediaType.APPLICATION_JSON).bodyValue(body));
+    }
+
+    private Mono<ServerResponse> listConnections(ServerRequest request) {
+        return meshPeerQueryService.listConnections()
+            .flatMap(list -> ServerResponse.ok().contentType(MediaType.APPLICATION_JSON).bodyValue(list));
     }
 
     private Mono<ServerResponse> disconnect(ServerRequest request) {
@@ -214,6 +243,20 @@ public class MeshConsoleEndpoint implements CustomEndpoint {
     private Mono<ServerResponse> unblockPeer(ServerRequest request) {
         return peerModerationService.unblock(request.pathVariable("name"))
             .flatMap(peer -> ServerResponse.ok().contentType(MediaType.APPLICATION_JSON).bodyValue(peer));
+    }
+
+    private Mono<ServerResponse> deletePeer(ServerRequest request) {
+        String name = request.pathVariable("name");
+        return meshPeerQueryService.requirePeer(name)
+            .flatMap(peer -> {
+                String nodeId = peer.getSpec() == null ? null : peer.getSpec().getNodeId();
+                String baseUrl = peer.getSpec() == null ? null : peer.getSpec().getBaseUrl();
+                return settingsService.basic()
+                    .flatMap(settings -> peerGravestoneService.remember(nodeId, baseUrl, "manual-delete",
+                        settings.safePeerGravestoneRetainDays()))
+                    .then(peerPurgeService.purge(peer));
+            })
+            .then(ServerResponse.noContent().build());
     }
 
     private Mono<ServerResponse> patchConnection(ServerRequest request) {

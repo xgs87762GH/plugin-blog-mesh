@@ -202,6 +202,12 @@ onMounted(load)
             Halo 外部访问地址为空时建议填写，否则对端收到的本站 baseUrl 可能为空。
           </p>
         </label>
+
+        <p class="plugin-blog-mesh-muted">
+          同步/探活间隔、连接上限等高级参数在 Halo「插件 → Blog Mesh → 设置」中调整（已去掉与本页重复的协议项）。
+          当前：同步 {{ overview?.syncIntervalMinutes ?? 30 }} 分钟 · 探活
+          {{ overview?.healthIntervalMinutes ?? 10 }} 分钟。
+        </p>
       </div>
     </VCard>
 

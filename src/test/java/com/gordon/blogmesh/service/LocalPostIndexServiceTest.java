@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import run.halo.app.core.extension.Counter;
 import run.halo.app.core.extension.content.Post;
 import run.halo.app.extension.Metadata;
 
@@ -61,6 +62,26 @@ class LocalPostIndexServiceTest {
         assertEquals("https://blog.example.com/archives/hello", card.getPermalink());
         assertEquals(Instant.parse("2026-01-02T03:04:05Z"), card.getPublishedAt());
         assertEquals(Instant.parse("2026-01-03T00:00:00Z"), card.getUpdatedAt());
+    }
+
+    @Test
+    void applyCounterMapsVisitUpvoteAndApprovedComment() {
+        PostCardDto card = PostCardDto.builder().title("t").build();
+        Counter counter = new Counter();
+        counter.setVisit(10);
+        counter.setUpvote(3);
+        counter.setApprovedComment(2);
+        counter.setTotalComment(5);
+        LocalPostIndexService.applyCounter(card, counter);
+        assertEquals(10, card.getVisitCount());
+        assertEquals(3, card.getUpvoteCount());
+        assertEquals(2, card.getCommentCount());
+    }
+
+    @Test
+    void counterNameUsesPluralDotGroupSlashName() {
+        String name = LocalPostIndexService.counterNameForPost("5152aea5-c2e8-4717-8bba-2263d46e19d5");
+        assertEquals("posts.content.halo.run/5152aea5-c2e8-4717-8bba-2263d46e19d5", name);
     }
 
     @Test

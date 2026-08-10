@@ -31,11 +31,13 @@ public class PeerConnectService {
     private final PeerHttpClient peerHttpClient;
     private final NodeIdentityService nodeIdentityService;
     private final ReactiveExtensionClient client;
-    private final PostSyncService postSyncService;
+    private final MeshSyncOrchestrator meshSyncOrchestrator;
     private final PluginSettingsService settingsService;
     private final PeerPurgeService peerPurgeService;
     private final PeerModerationService peerModerationService;
     private final ConnectionQuotaService connectionQuotaService;
+    private final PeerDedupService peerDedupService;
+    private final PeerGravestoneService peerGravestoneService;
 
     public Mono<MeshConnection> connect(String rawBaseUrl) {
         return settingsService.basic().flatMap(settings -> {
@@ -72,7 +74,10 @@ public class PeerConnectService {
                     .then(upsertPeer(peerName, remote, base.toString(), PeerSource.MANUAL.value()))
                     .flatMap(peer -> upsertConnection(peerName, remote.getNodeId())
                         .flatMap(conn -> acknowledgeInbound(base, local, peerName)
-                            .then(postSyncService.syncPeer(peer))
+                            .then(peerDedupService.purgeDuplicatesOf(peerName, remote.getNodeId(),
+                                base.toString()))
+                            .then(peerGravestoneService.clear(remote.getNodeId(), base.toString()))
+                            .then(meshSyncOrchestrator.syncPeerWithGossip(peer))
                             .thenReturn(conn)));
             });
     }

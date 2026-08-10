@@ -12,6 +12,7 @@ rules:
       - "settings"
       - "overview"
       - "peers"
+      - "discovery"
       - "connections"
       - "inbounds"
       - "remote-posts"

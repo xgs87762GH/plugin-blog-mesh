@@ -12,5 +12,7 @@ public class MeshSettingsUpdateRequest {
     private Boolean allowPrivateNetwork;
     private String publicBaseUrl;
     private Integer peerHealthFailDeleteThreshold;
+    private Integer peerUnhealthyRetainDays;
+    private Integer peerGravestoneRetainDays;
     private Integer maxConnectPeers;
 }

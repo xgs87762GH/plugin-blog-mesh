@@ -21,13 +21,22 @@ import run.halo.app.extension.ReactiveExtensionClient;
 public class MeshPeerQueryService {
 
     private final ReactiveExtensionClient client;
+    private final PeerDedupService peerDedupService;
+    private final NodeIdentityService nodeIdentityService;
 
     public Mono<List<MeshPeer>> listPeers() {
-        return client.listAll(MeshPeer.class, MeshQueries.all(), Sort.unsorted()).collectList();
+        return nodeIdentityService.buildNodeInfo()
+            .flatMap(local -> peerDedupService.purgeSelf(local.getNodeId(), local.getBaseUrl()))
+            .then(peerDedupService.reconcile())
+            .then(client.listAll(MeshPeer.class, MeshQueries.all(), Sort.unsorted()).collectList());
     }
 
     public Mono<List<InboundConnection>> listInbounds() {
         return client.listAll(InboundConnection.class, MeshQueries.all(), Sort.unsorted()).collectList();
+    }
+
+    public Mono<List<MeshConnection>> listConnections() {
+        return client.listAll(MeshConnection.class, MeshQueries.all(), Sort.unsorted()).collectList();
     }
 
     public Mono<MeshPeer> requirePeer(String name) {

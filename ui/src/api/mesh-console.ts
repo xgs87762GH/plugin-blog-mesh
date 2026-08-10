@@ -37,7 +37,10 @@ export type MeshOverview = {
   allowPrivateNetwork?: boolean
   discoveryMaxPeers?: number
   peerHealthFailDeleteThreshold?: number
+  peerUnhealthyRetainDays?: number
   maxConnectPeers?: number
+  syncIntervalMinutes?: number
+  healthIntervalMinutes?: number
   activeConnectionCount?: number
   publicBaseUrl?: string
   remotePostCount?: number
@@ -98,6 +101,9 @@ export type RemotePostCard = {
     updatedAt?: string
     license?: string
     stale?: boolean
+    visitCount?: number | null
+    upvoteCount?: number | null
+    commentCount?: number | null
   }
 }
 
@@ -164,6 +170,9 @@ export const meshConsoleApi = {
   syncPeer(name: string) {
     return request<void>('POST', `/peers/${encodeURIComponent(name)}/sync`)
   },
+  refreshDiscovery() {
+    return request<{ created: number; queriedPeers: number }>('POST', '/discovery/refresh')
+  },
   disconnect(name: string) {
     return request<void>('POST', `/peers/${encodeURIComponent(name)}/disconnect`)
   },
@@ -172,6 +181,12 @@ export const meshConsoleApi = {
   },
   unblockPeer(name: string) {
     return request<MeshPeer>('POST', `/peers/${encodeURIComponent(name)}/unblock`)
+  },
+  deletePeer(name: string) {
+    return request<void>('DELETE', `/peers/${encodeURIComponent(name)}`)
+  },
+  listConnections() {
+    return request<MeshConnection[]>('GET', '/connections')
   },
   patchConnection(name: string, displayEnabled: boolean) {
     return request<MeshConnection>('PATCH', `/connections/${encodeURIComponent(name)}`, {

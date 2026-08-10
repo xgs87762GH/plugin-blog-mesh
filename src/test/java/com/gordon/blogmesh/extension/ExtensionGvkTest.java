@@ -38,4 +38,12 @@ class ExtensionGvkTest {
         assertEquals("v1alpha1", gvk.version());
         assertEquals("InboundConnection", gvk.kind());
     }
+
+    @Test
+    void meshGravestoneGvk() {
+        var gvk = Scheme.getGvkFromType(MeshGravestone.class);
+        assertEquals("blogmesh.halo.run", gvk.group());
+        assertEquals("v1alpha1", gvk.version());
+        assertEquals("MeshGravestone", gvk.kind());
+    }
 }

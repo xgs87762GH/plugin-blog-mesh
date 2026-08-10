@@ -5,55 +5,14 @@ metadata:
 spec:
   forms:
     - group: basic
-      label: Blog Mesh 设置
+      label: Blog Mesh 高级参数
       formSchema:
-        - $formkit: checkbox
-          name: agreementAccepted
-          label: 已签署知识共享协议
-          value: false
-          help: 正式签署请在 Console「协议与设置」完成；此处仅反映当前状态
-        - $formkit: text
-          name: agreementVersion
-          label: 协议版本
-          value: "1"
-        - $formkit: select
-          name: license
-          label: 对外许可
-          value: CC-BY-4.0
-          options:
-            - label: CC BY 4.0
-              value: CC-BY-4.0
-            - label: CC BY-SA 4.0
-              value: CC-BY-SA-4.0
-            - label: CC BY-NC 4.0
-              value: CC-BY-NC-4.0
-            - label: CC0 1.0
-              value: CC0-1.0
-            - label: 自定义
-              value: custom
-        - $formkit: text
-          name: licenseUrl
-          label: 自定义许可 URL
-          help: license=custom 时填写
-        - $formkit: select
-          name: exposeMode
-          label: 暴露范围
-          value: PUBLIC_ONLY
-          options:
-            - label: 仅公开文章
-              value: PUBLIC_ONLY
-            - label: 全部已发布
-              value: ALL_PUBLISHED
-        - $formkit: checkbox
-          name: meshEnabled
-          label: 启用网格
-          value: false
-          help: 须先签署协议后方可生效
         - $formkit: number
           name: syncIntervalMinutes
-          label: 同步间隔（分钟）
+          label: 同步 / Gossip 间隔（分钟）
           value: 30
           min: 1
+          help: 协议签署、私网、baseUrl 等请到 Console「Blog Mesh → 协议与设置」操作，避免两处重复改同一项。
         - $formkit: number
           name: healthIntervalMinutes
           label: 健康检查间隔（分钟）
@@ -66,24 +25,29 @@ spec:
           min: 1
         - $formkit: number
           name: peerHealthFailDeleteThreshold
-          label: 健康检查失败 N 次后硬删除
+          label: 健康检查失败 N 次后软降级为「仅发现」
           value: 3
           min: 1
           max: 50
-          help: 连续探活失败达到该次数后，删除该节点及其缓存文章与连接
+          help: 连续探活失败达到该次数后，断开连接并清除缓存卡片，保留节点记录（可再连接）
+        - $formkit: number
+          name: peerUnhealthyRetainDays
+          label: 软降级后保留天数（超时硬删）
+          value: 30
+          min: 0
+          max: 3650
+          help: 因探活失败软降级的节点，超过该天数仍未恢复则硬删除；0 表示不自动硬删，仍可手动删除
+        - $formkit: number
+          name: peerGravestoneRetainDays
+          label: 失活站点墓碑保留天数
+          value: 90
+          min: 1
+          max: 3650
+          help: 软降级/逾期硬删后写入本地墓碑，期间 Gossip 不会再收录该站；手动连接成功会清除
         - $formkit: number
           name: maxConnectPeers
           label: 最大连接博客数
           value: 200
           min: 1
           max: 500
-          help: 仅统计已连接（connected）；发现列表、已屏蔽、已硬删不计入
-        - $formkit: checkbox
-          name: allowPrivateNetwork
-          label: 允许私网/回环对端（仅联调）
-          value: false
-          help: Docker 或 localhost 双站联调时开启；生产环境务必关闭
-        - $formkit: text
-          name: publicBaseUrl
-          label: 对外宣告 baseUrl（可选）
-          help: Docker 互连建议填服务名，例如 http://halo-a:8090；留空则用系统外部访问地址
+          help: 仅统计已连接（connected）；发现列表、已屏蔽不计

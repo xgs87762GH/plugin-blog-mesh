@@ -25,7 +25,7 @@ import {
         <VEntity>
           <VEntityField title="discovered · 已发现">
             <template #description>
-              Gossip 听说的站点，只在发现列表。不会同步文章，也不占用连接名额。
+              Gossip 听说的站点，只在发现列表。不会同步文章，也不占用连接名额。列表项可「连接」或「屏蔽」。
             </template>
             <template #extra>
               <VTag>发现</VTag>
@@ -35,7 +35,7 @@ import {
         <VEntity>
           <VEntityField title="connected · 已连接">
             <template #description>
-              手动连接成功。会定时同步文章、参与 Gossip、探活。占用「最大连接数」名额。
+              手动连接成功。会定时同步文章、参与 Gossip、探活。占用「最大连接数」名额。可在「我的网格」点「同步」立即拉文章并发现；在「发现」点「立即刷新发现」。
             </template>
             <template #extra>
               <VTag theme="primary">连接</VTag>
@@ -58,7 +58,9 @@ import {
     <VCard title="亚健康不是第四种状态">
       <p class="plugin-blog-mesh-muted">
         探活失败会累加失败次数（注解 fail-count），状态仍保持
-        <strong>connected</strong>。列表里会标「亚健康」。连续失败达到阈值后硬删除该节点。
+        <strong>connected</strong>。列表里会标「亚健康」。连续失败达到阈值后
+        <strong>软降级</strong>为 discovered（断开并清卡片，保留节点）。因探活降级的节点超过保留天数（默认
+        30 天）会硬删除；也可在发现页手动「删除」。
       </p>
       <p class="plugin-blog-mesh-muted" style="margin-top: 0.75rem">
         旧数据里的 <code>degraded</code> 会在下次探活时归一为 <code>connected</code>。
@@ -80,6 +82,7 @@ import {
       <VDescription>
         <VDescriptionItem label="连接">发现页或我的网格输入 URL → 变成 connected</VDescriptionItem>
         <VDescriptionItem label="断开">回到 discovered，删卡片与连接，保留节点</VDescriptionItem>
+        <VDescriptionItem label="删除">彻底移除节点记录（发现页 / 已屏蔽）</VDescriptionItem>
         <VDescriptionItem label="屏蔽">变成 blocked，删卡片与连接，禁止再连</VDescriptionItem>
         <VDescriptionItem label="取消屏蔽">回到 discovered，可再次手动连接</VDescriptionItem>
       </VDescription>

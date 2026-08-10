@@ -23,6 +23,7 @@ import {
   meshConsoleApi,
   peerFailCount,
   type InboundConnection,
+  type MeshConnection,
   type MeshOverview,
   type MeshPeer,
 } from '@/api/mesh-console'
@@ -30,8 +31,11 @@ import {
 const loading = ref(true)
 const overview = ref<MeshOverview | null>(null)
 const peers = ref<MeshPeer[]>([])
+const connections = ref<MeshConnection[]>([])
 const inbounds = ref<InboundConnection[]>([])
 const displayMap = ref<Record<string, boolean>>({})
+const syncingName = ref<string | null>(null)
+const connectingUrl = ref<string | null>(null)
 
 const connectedPeers = computed(() =>
   peers.value.filter((p) => isActiveConnection(p.spec?.status)),
@@ -40,25 +44,83 @@ const meshReady = computed(
   () => !!overview.value?.node?.agreementAccepted && !!overview.value?.node?.meshEnabled,
 )
 
+const connectedNodeIds = computed(() => {
+  const ids = new Set<string>()
+  for (const p of connectedPeers.value) {
+    if (p.spec?.nodeId) ids.add(p.spec.nodeId)
+  }
+  return ids
+})
+
+const pendingInbound = computed(() =>
+  inbounds.value.filter((item) => {
+    const id = item.spec?.remoteNodeId
+    return id && !connectedNodeIds.value.has(id)
+  }),
+)
+
+const connectionByPeer = computed(() => {
+  const map: Record<string, MeshConnection> = {}
+  for (const conn of connections.value) {
+    const key = conn.spec?.peerName || conn.metadata.name
+    map[key] = conn
+  }
+  return map
+})
+
 function shortId(id?: string) {
   if (!id) return '—'
   return id.length > 12 ? `${id.slice(0, 8)}…${id.slice(-4)}` : id
 }
 
+function formatTime(value?: string) {
+  if (!value) return '尚未'
+  try {
+    return new Date(value).toLocaleString()
+  } catch {
+    return value
+  }
+}
+
+function peerStatusText(peer: MeshPeer) {
+  const fails = peerFailCount(peer)
+  if (fails > 0) {
+    return `亚健康(${fails}/${overview.value?.peerHealthFailDeleteThreshold ?? 3})`
+  }
+  return '已连接'
+}
+
+function peerDescription(peer: MeshPeer) {
+  const conn = connectionByPeer.value[peer.metadata.name]
+  const parts = [
+    peer.spec?.baseUrl || '—',
+    `探活 ${formatTime(peer.spec?.lastHealthAt)}`,
+    `同步 ${formatTime(conn?.spec?.lastSyncAt)}`,
+  ]
+  if (peer.spec?.lastError) {
+    parts.push(`错误: ${peer.spec.lastError}`)
+  }
+  return parts.join(' · ')
+}
+
 async function load() {
   loading.value = true
   try {
-    const [ov, list, inboundList] = await Promise.all([
+    const [ov, list, connList, inboundList] = await Promise.all([
       meshConsoleApi.overview(),
       meshConsoleApi.listPeers(),
+      meshConsoleApi.listConnections(),
       meshConsoleApi.listInbounds(),
     ])
     overview.value = ov
     peers.value = list || []
+    connections.value = connList || []
     inbounds.value = inboundList || []
     const next: Record<string, boolean> = {}
     for (const peer of connectedPeers.value) {
-      next[peer.metadata.name] = displayMap.value[peer.metadata.name] ?? true
+      const conn = connectionByPeer.value[peer.metadata.name]
+      next[peer.metadata.name] =
+        displayMap.value[peer.metadata.name] ?? conn?.spec?.displayEnabled !== false
     }
     displayMap.value = next
   } catch {
@@ -69,12 +131,33 @@ async function load() {
 }
 
 async function syncPeer(name: string) {
+  syncingName.value = name
   try {
     await meshConsoleApi.syncPeer(name)
-    Toast.success('同步完成')
+    Toast.success('已同步文章并刷新发现')
     await load()
   } catch {
     Toast.error('同步失败')
+  } finally {
+    syncingName.value = null
+  }
+}
+
+async function connectBack(url?: string) {
+  const trimmed = (url || '').trim()
+  if (!trimmed) {
+    Toast.warning('入站记录缺少对端地址，无法回连')
+    return
+  }
+  connectingUrl.value = trimmed
+  try {
+    await meshConsoleApi.connect(trimmed)
+    Toast.success('回连成功')
+    await load()
+  } catch {
+    Toast.error('回连失败，请检查对方协议与 baseUrl（Docker 用 :8090）')
+  } finally {
+    connectingUrl.value = null
   }
 }
 
@@ -129,7 +212,7 @@ onMounted(load)
       :title="meshReady ? '网格已启用' : '网格尚未启用'"
       :description="
         meshReady
-          ? '可同步已连接站点的元数据卡片；发现列表不会自动连接。'
+          ? `定时同步+发现每 ${overview?.syncIntervalMinutes ?? 30} 分钟；探活每 ${overview?.healthIntervalMinutes ?? 10} 分钟。点「同步」可立即拉文章并 Gossip。`
           : '请先到「协议与设置」签署协议并启用网格。'
       "
       :closable="false"
@@ -209,13 +292,13 @@ onMounted(load)
           <template #start>
             <VEntityField
               :title="peer.spec?.displayName || peer.metadata.name"
-              :description="peer.spec?.baseUrl"
+              :description="peerDescription(peer)"
             >
               <template #extra>
                 <VSpace>
                   <VStatusDot
                     :state="peerFailCount(peer) > 0 ? 'warning' : 'success'"
-                    :text="peerFailCount(peer) > 0 ? `亚健康(${peerFailCount(peer)})` : '已连接'"
+                    :text="peerStatusText(peer)"
                   />
                 </VSpace>
               </template>
@@ -231,7 +314,13 @@ onMounted(load)
                   />
                   <span class="plugin-blog-mesh-muted">前台显示</span>
                 </div>
-                <VButton size="sm" @click="syncPeer(peer.metadata.name)">同步</VButton>
+                <VButton
+                  size="sm"
+                  :loading="syncingName === peer.metadata.name"
+                  @click="syncPeer(peer.metadata.name)"
+                >
+                  同步
+                </VButton>
                 <VButton size="sm" @click="disconnect(peer.metadata.name)">断开</VButton>
                 <VButton size="sm" type="danger" @click="blockPeer(peer.metadata.name)">
                   屏蔽
@@ -244,20 +333,43 @@ onMounted(load)
     </VCard>
 
     <VCard :title="`谁连过我（${inbounds.length}）`">
+      <p class="plugin-blog-mesh-muted" style="margin-bottom: 0.75rem">
+        入站 ≠ 已连接。对方连了你之后，你若也要同步对方文章，请点「回连」。
+      </p>
       <VEmpty v-if="inbounds.length === 0" title="暂无入站" message="其他站点连接本站后会出现在这里。" />
-      <VEntityContainer v-else>
-        <VEntity v-for="item in inbounds" :key="item.metadata.name">
-          <template #start>
-            <VEntityField
-              :title="item.spec?.remoteSiteName || shortId(item.spec?.remoteNodeId)"
-              :description="item.spec?.remoteBaseUrl"
-            />
-          </template>
-          <template #end>
-            <VEntityField width="180px" :description="`最近 ${item.spec?.lastSeenAt || '—'}`" />
-          </template>
-        </VEntity>
-      </VEntityContainer>
+      <div v-else class="plugin-blog-mesh-peer-list">
+        <div v-for="item in inbounds" :key="item.metadata.name" class="plugin-blog-mesh-peer-row">
+          <div class="plugin-blog-mesh-peer-row__main">
+            <div class="plugin-blog-mesh-peer-row__title">
+              {{ item.spec?.remoteSiteName || shortId(item.spec?.remoteNodeId) }}
+              <VTag
+                v-if="item.spec?.remoteNodeId && connectedNodeIds.has(item.spec.remoteNodeId)"
+                style="margin-left: 0.5rem"
+              >
+                已回连
+              </VTag>
+              <VTag v-else style="margin-left: 0.5rem">仅入站</VTag>
+            </div>
+            <code class="plugin-blog-mesh-mono">{{ item.spec?.remoteBaseUrl || '—' }}</code>
+            <span class="plugin-blog-mesh-muted">最近 {{ item.spec?.lastSeenAt || '—' }}</span>
+          </div>
+          <div class="plugin-blog-mesh-actions-inline">
+            <VButton
+              v-if="!(item.spec?.remoteNodeId && connectedNodeIds.has(item.spec.remoteNodeId))"
+              size="sm"
+              type="primary"
+              :loading="connectingUrl === item.spec?.remoteBaseUrl"
+              :disabled="!meshReady || !item.spec?.remoteBaseUrl"
+              @click="connectBack(item.spec?.remoteBaseUrl)"
+            >
+              回连
+            </VButton>
+          </div>
+        </div>
+      </div>
+      <p v-if="pendingInbound.length > 0" class="plugin-blog-mesh-muted" style="margin-top: 0.75rem">
+        还有 {{ pendingInbound.length }} 个入站未回连。
+      </p>
     </VCard>
   </div>
 </template>

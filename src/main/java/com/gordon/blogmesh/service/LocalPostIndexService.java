@@ -10,6 +10,7 @@ import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 import reactor.core.publisher.Mono;
+import run.halo.app.core.extension.Counter;
 import run.halo.app.core.extension.content.Post;
 import run.halo.app.extension.ListOptions;
 import run.halo.app.extension.ReactiveExtensionClient;
@@ -34,13 +35,7 @@ public class LocalPostIndexService {
     private Mono<java.util.List<PostCardDto>> listExposedCards(MeshSettings settings) {
         return client.listAll(Post.class, new ListOptions(), Sort.unsorted())
             .filter(post -> isExposed(post, settings))
-            .map(post -> {
-                String permalink = post.getStatusOrDefault().getPermalink();
-                String absolute = StringUtils.hasText(permalink)
-                    ? externalLinkProcessor.processLink(permalink)
-                    : permalink;
-                return toCard(post, absolute);
-            })
+            .concatMap(post -> toCardWithStats(post, settings))
             .sort(Comparator.comparing(PostCardDto::getPublishedAt,
                 Comparator.nullsLast(Comparator.reverseOrder())))
             .collectList();
@@ -62,6 +57,24 @@ public class LocalPostIndexService {
         return Post.isPublic(post.getSpec());
     }
 
+    Mono<PostCardDto> toCardWithStats(Post post, MeshSettings settings) {
+        String permalink = post.getStatusOrDefault().getPermalink();
+        String absolute = StringUtils.hasText(permalink)
+            ? externalLinkProcessor.processLink(permalink)
+            : permalink;
+        PostCardDto card = toCard(post, absolute);
+        if (settings != null && StringUtils.hasText(settings.getLicense())) {
+            card.setLicense(settings.getLicense());
+        }
+        String counterName = counterNameForPost(post.getMetadata().getName());
+        return client.fetch(Counter.class, counterName)
+            .map(counter -> {
+                applyCounter(card, counter);
+                return card;
+            })
+            .defaultIfEmpty(card);
+    }
+
     public PostCardDto toCard(Post post, String absolutePermalink) {
         Post.PostSpec spec = post.getSpec();
         Post.PostStatus status = post.getStatusOrDefault();
@@ -77,5 +90,26 @@ public class LocalPostIndexService {
             .publishedAt(spec.getPublishTime())
             .updatedAt(Objects.requireNonNullElse(status.getLastModifyTime(), spec.getPublishTime()))
             .build();
+    }
+
+    /**
+     * Halo MeterUtils.nameOf(Post.class, name) uses {@code plural.group/name},
+     * e.g. {@code posts.content.halo.run/&lt;postMetadataName&gt;}.
+     */
+    static String counterNameForPost(String postName) {
+        return "posts.content.halo.run/" + postName;
+    }
+
+    static void applyCounter(PostCardDto card, Counter counter) {
+        if (card == null || counter == null) {
+            return;
+        }
+        card.setVisitCount(counter.getVisit());
+        card.setUpvoteCount(counter.getUpvote());
+        Integer comments = counter.getApprovedComment();
+        if (comments == null) {
+            comments = counter.getTotalComment();
+        }
+        card.setCommentCount(comments);
     }
 }

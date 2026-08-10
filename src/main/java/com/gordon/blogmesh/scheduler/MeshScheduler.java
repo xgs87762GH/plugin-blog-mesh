@@ -4,9 +4,9 @@ import com.gordon.blogmesh.config.MeshSettings;
 import com.gordon.blogmesh.config.PluginSettingsService;
 import com.gordon.blogmesh.extension.MeshConnection;
 import com.gordon.blogmesh.extension.MeshPeer;
-import com.gordon.blogmesh.service.GossipDiscoveryService;
+import com.gordon.blogmesh.service.MeshSyncOrchestrator;
+import com.gordon.blogmesh.service.PeerGravestoneService;
 import com.gordon.blogmesh.service.PeerHealthService;
-import com.gordon.blogmesh.service.PostSyncService;
 import com.gordon.blogmesh.support.MeshQueries;
 import java.time.Duration;
 import java.util.concurrent.atomic.AtomicReference;
@@ -25,9 +25,9 @@ public class MeshScheduler {
 
     private final PluginSettingsService settingsService;
     private final ReactiveExtensionClient client;
-    private final PostSyncService postSyncService;
-    private final GossipDiscoveryService gossipDiscoveryService;
+    private final MeshSyncOrchestrator meshSyncOrchestrator;
     private final PeerHealthService peerHealthService;
+    private final PeerGravestoneService peerGravestoneService;
 
     private final AtomicReference<Disposable> syncLoop = new AtomicReference<>();
     private final AtomicReference<Disposable> healthLoop = new AtomicReference<>();
@@ -40,12 +40,12 @@ public class MeshScheduler {
             .orElseGet(MeshSettings::new);
         Duration syncEvery = Duration.ofMinutes(settings.safeSyncIntervalMinutes());
         Duration healthEvery = Duration.ofMinutes(settings.safeHealthIntervalMinutes());
-        syncLoop.set(Flux.interval(syncEvery, syncEvery)
+        syncLoop.set(Flux.interval(Duration.ZERO, syncEvery)
             .onBackpressureDrop()
             .concatMap(tick -> runSyncAndGossip())
             .subscribeOn(Schedulers.boundedElastic())
             .subscribe(v -> {}, err -> {}));
-        healthLoop.set(Flux.interval(healthEvery, healthEvery)
+        healthLoop.set(Flux.interval(Duration.ZERO, healthEvery)
             .onBackpressureDrop()
             .concatMap(tick -> runHealth())
             .subscribeOn(Schedulers.boundedElastic())
@@ -68,19 +68,16 @@ public class MeshScheduler {
             if (!settings.isAgreementAccepted() || !settings.isMeshEnabled()) {
                 return Mono.empty();
             }
-            return gossipDiscoveryService.loadKnownNodeIds().flatMap(knownNodeIds ->
-                client.listAll(MeshConnection.class, MeshQueries.all(), Sort.unsorted())
-                    .concatMap(conn -> {
-                        String peerName = conn.getSpec() == null ? null : conn.getSpec().getPeerName();
-                        if (peerName == null) {
-                            peerName = conn.getMetadata().getName();
-                        }
-                        return client.fetch(MeshPeer.class, peerName)
-                            .flatMap(peer -> postSyncService.syncPeer(peer)
-                                .then(gossipDiscoveryService.discoverFrom(peer, knownNodeIds, settings))
-                                .then());
-                    })
-                    .then());
+            return client.listAll(MeshConnection.class, MeshQueries.all(), Sort.unsorted())
+                .concatMap(conn -> {
+                    String peerName = conn.getSpec() == null ? null : conn.getSpec().getPeerName();
+                    if (peerName == null) {
+                        peerName = conn.getMetadata().getName();
+                    }
+                    return client.fetch(MeshPeer.class, peerName)
+                        .flatMap(meshSyncOrchestrator::syncPeerWithGossip);
+                })
+                .then();
         });
     }
 
@@ -90,7 +87,9 @@ public class MeshScheduler {
                 return Mono.empty();
             }
             return client.listAll(MeshPeer.class, MeshQueries.all(), Sort.unsorted())
-                .flatMap(peer -> peerHealthService.probe(peer, settings))
+                .concatMap(peer -> peerHealthService.probe(peer, settings))
+                .then(peerHealthService.purgeExpiredUnhealthy(settings))
+                .then(peerGravestoneService.purgeExpired())
                 .then();
         });
     }

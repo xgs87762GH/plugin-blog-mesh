@@ -1,6 +1,7 @@
 package com.gordon.blogmesh.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -14,6 +15,7 @@ import com.gordon.blogmesh.config.PluginSettingsService;
 import com.gordon.blogmesh.dto.HealthInfo;
 import com.gordon.blogmesh.extension.MeshPeer;
 import java.net.URI;
+import java.time.Instant;
 import java.util.HashMap;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -21,8 +23,10 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
+import run.halo.app.extension.ListOptions;
 import run.halo.app.extension.Metadata;
 import run.halo.app.extension.ReactiveExtensionClient;
 
@@ -37,12 +41,15 @@ class PeerHealthServiceTest {
     PluginSettingsService settingsService;
     @Mock
     PeerPurgeService peerPurgeService;
+    @Mock
+    PeerGravestoneService peerGravestoneService;
 
     PeerHealthService service;
 
     @BeforeEach
     void setUp() {
-        service = new PeerHealthService(peerHttpClient, client, settingsService, peerPurgeService);
+        service = new PeerHealthService(peerHttpClient, client, settingsService, peerPurgeService,
+            peerGravestoneService);
     }
 
     @Test
@@ -69,13 +76,15 @@ class PeerHealthServiceTest {
     }
 
     @Test
-    void hardDeletesWhenFailCountReachesThreshold() {
+    void softDowngradesWhenFailCountReachesThreshold() {
         MeshSettings settings = new MeshSettings();
         settings.setPeerHealthFailDeleteThreshold(3);
         when(settingsService.basic()).thenReturn(Mono.just(settings));
         when(peerHttpClient.getAnonymous(any(), eq("/health"), eq(HealthInfo.class)))
             .thenReturn(Mono.error(new RuntimeException("gone")));
-        when(peerPurgeService.purge(any(MeshPeer.class))).thenReturn(Mono.empty());
+        when(peerGravestoneService.remember(any(), any(), any(), any(Integer.class)))
+            .thenReturn(Mono.empty());
+        when(peerPurgeService.softDisconnect(any(MeshPeer.class))).thenReturn(Mono.empty());
 
         MeshPeer peer = peer("peer-a", "https://peer.example", "connected", 2);
 
@@ -83,11 +92,40 @@ class PeerHealthServiceTest {
             .verifyComplete();
 
         ArgumentCaptor<MeshPeer> captor = ArgumentCaptor.forClass(MeshPeer.class);
-        verify(peerPurgeService).purge(captor.capture());
+        verify(peerGravestoneService).remember(eq("node-peer-a"), eq("https://peer.example"),
+            eq("health-soft-downgrade"), any(Integer.class));
+        verify(peerPurgeService).softDisconnect(captor.capture());
         assertEquals("peer-a", captor.getValue().getMetadata().getName());
         assertEquals("3", captor.getValue().getMetadata().getAnnotations()
             .get(PeerHealthService.FAIL_COUNT_ANNO));
+        assertNotNull(captor.getValue().getMetadata().getAnnotations()
+            .get(PeerHealthService.UNHEALTHY_SINCE_ANNO));
+        verify(peerPurgeService, never()).purge(any());
         verify(client, never()).update(any());
+    }
+
+    @Test
+    void purgeExpiredUnhealthyDeletesOldDiscovered() {
+        MeshSettings settings = new MeshSettings();
+        settings.setPeerUnhealthyRetainDays(30);
+        MeshPeer stale = peer("old", "https://a.example", "discovered", 3);
+        stale.getMetadata().getAnnotations().put(PeerHealthService.UNHEALTHY_SINCE_ANNO,
+            Instant.now().minusSeconds(40L * 24 * 3600).toString());
+        MeshPeer fresh = peer("new", "https://b.example", "discovered", 1);
+        fresh.getMetadata().getAnnotations().put(PeerHealthService.UNHEALTHY_SINCE_ANNO,
+            Instant.now().minusSeconds(2L * 24 * 3600).toString());
+
+        when(client.listAll(eq(MeshPeer.class), any(), any())).thenReturn(Flux.just(stale, fresh));
+        when(peerGravestoneService.remember(any(), any(), any(), any(Integer.class)))
+            .thenReturn(Mono.empty());
+        when(peerPurgeService.purge(any(MeshPeer.class))).thenReturn(Mono.empty());
+
+        StepVerifier.create(service.purgeExpiredUnhealthy(settings))
+            .expectNext(1)
+            .verifyComplete();
+
+        verify(peerPurgeService).purge(stale);
+        verify(peerPurgeService, never()).purge(fresh);
     }
 
     @Test

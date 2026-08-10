@@ -7,34 +7,84 @@ import {
   VButton,
   VCard,
   VEmpty,
-  VEntity,
-  VEntityContainer,
-  VEntityField,
   VLoading,
-  VSpace,
-  VStatusDot,
   VTag,
 } from '@halo-dev/components'
 import {
   isActiveConnection,
   meshConsoleApi,
+  type InboundConnection,
   type MeshOverview,
   type MeshPeer,
 } from '@/api/mesh-console'
 
 const loading = ref(true)
-const connecting = ref(false)
+const connectingUrl = ref<string | null>(null)
+const syncingName = ref<string | null>(null)
+const refreshing = ref(false)
 const baseUrl = ref('')
 const peers = ref<MeshPeer[]>([])
+const inbounds = ref<InboundConnection[]>([])
 const overview = ref<MeshOverview | null>(null)
 
 const meshOpen = computed(
   () => !!overview.value?.node?.agreementAccepted && !!overview.value?.node?.meshEnabled,
 )
 
-const discovered = computed(() => peers.value.filter((p) => p.spec?.status === 'discovered'))
 const blocked = computed(() => peers.value.filter((p) => p.spec?.status === 'blocked'))
-const connected = computed(() => peers.value.filter((p) => isActiveConnection(p.spec?.status)))
+const connected = computed(() =>
+  peers.value.filter((p) => isActiveConnection(p.spec?.status) && !isSelfPeer(p)),
+)
+
+function normalizeUrl(raw?: string) {
+  if (!raw) return ''
+  let u = raw.trim()
+  while (u.endsWith('/') && u.length > 1) u = u.slice(0, -1)
+  return u.toLowerCase()
+}
+
+function isSelfPeer(p: MeshPeer) {
+  const localId = overview.value?.node?.nodeId
+  const localUrl = normalizeUrl(overview.value?.node?.baseUrl)
+  if (localId && p.spec?.nodeId && p.spec.nodeId === localId) return true
+  const url = normalizeUrl(p.spec?.baseUrl)
+  if (localUrl && url && url === localUrl) return true
+  return false
+}
+
+/** Hide self; hide discovered peers that already appear as connected. */
+const discovered = computed(() => {
+  const connectedIds = new Set<string>()
+  const connectedUrls = new Set<string>()
+  for (const p of connected.value) {
+    if (p.spec?.nodeId) connectedIds.add(p.spec.nodeId)
+    const url = normalizeUrl(p.spec?.baseUrl)
+    if (url) connectedUrls.add(url)
+  }
+  return peers.value.filter((p) => {
+    if (p.spec?.status !== 'discovered') return false
+    if (isSelfPeer(p)) return false
+    if (p.spec?.nodeId && connectedIds.has(p.spec.nodeId)) return false
+    const url = normalizeUrl(p.spec?.baseUrl)
+    if (url && connectedUrls.has(url)) return false
+    return true
+  })
+})
+
+const connectedNodeIds = computed(() => {
+  const ids = new Set<string>()
+  for (const p of connected.value) {
+    if (p.spec?.nodeId) ids.add(p.spec.nodeId)
+  }
+  return ids
+})
+
+const pendingInbound = computed(() =>
+  inbounds.value.filter((item) => {
+    const id = item.spec?.remoteNodeId
+    return id && !connectedNodeIds.value.has(id)
+  }),
+)
 
 function sourceLabel(source?: string) {
   if (source === 'gossip') return 'Gossip'
@@ -42,12 +92,30 @@ function sourceLabel(source?: string) {
   return source || '—'
 }
 
+function warnSuspiciousDockerUrl(url: string) {
+  try {
+    const u = new URL(url)
+    if (/^halo-[a-z]$/i.test(u.hostname) && u.port && u.port !== '8090') {
+      Toast.warning(
+        `Docker 互连请用容器端口 8090（例如 http://${u.hostname}:8090），当前是 :${u.port}`,
+      )
+    }
+  } catch {
+    // ignore
+  }
+}
+
 async function load() {
   loading.value = true
   try {
-    const [ov, list] = await Promise.all([meshConsoleApi.overview(), meshConsoleApi.listPeers()])
+    const [ov, list, inboundList] = await Promise.all([
+      meshConsoleApi.overview(),
+      meshConsoleApi.listPeers(),
+      meshConsoleApi.listInbounds(),
+    ])
     overview.value = ov
     peers.value = list || []
+    inbounds.value = inboundList || []
   } catch {
     Toast.error('加载发现列表失败')
   } finally {
@@ -56,20 +124,57 @@ async function load() {
 }
 
 async function connect(url: string) {
-  if (!url.trim()) {
+  const trimmed = url.trim()
+  if (!trimmed) {
     Toast.warning('请输入对端 baseUrl')
     return
   }
-  connecting.value = true
+  warnSuspiciousDockerUrl(trimmed)
+  connectingUrl.value = trimmed
   try {
-    await meshConsoleApi.connect(url.trim())
-    Toast.success('连接成功')
+    await meshConsoleApi.connect(trimmed)
+    Toast.success('连接成功（已同步文章并拉取发现）')
     baseUrl.value = ''
     await load()
   } catch (e: unknown) {
     Toast.error(extractError(e) || '连接失败，请检查地址与对端协议状态')
   } finally {
-    connecting.value = false
+    connectingUrl.value = null
+  }
+}
+
+async function refreshDiscovery() {
+  if (!meshOpen.value) {
+    Toast.warning('请先签署协议并启用网格')
+    return
+  }
+  if (connected.value.length === 0) {
+    Toast.warning(
+      pendingInbound.value.length > 0
+        ? '「立即刷新」只查你主动连出去的站。有人连了你，请先点「回连」，再刷新发现。'
+        : '还没有主动连接。先添加对端，或对入站点「回连」。',
+    )
+    return
+  }
+  refreshing.value = true
+  try {
+    const result = await meshConsoleApi.refreshDiscovery()
+    const created = result?.created ?? 0
+    const queried = result?.queriedPeers ?? connected.value.length
+    if (queried === 0) {
+      Toast.warning('没有可查询的已连接对端')
+    } else if (created > 0) {
+      Toast.success(`已向 ${queried} 个对端拉取，新增 ${created} 个发现`)
+    } else {
+      Toast.success(
+        `已向 ${queried} 个对端拉取，暂无新发现（对方若没再连别人，列表会一直为空）`,
+      )
+    }
+    await load()
+  } catch (e: unknown) {
+    Toast.error(extractError(e) || '刷新发现失败')
+  } finally {
+    refreshing.value = false
   }
 }
 
@@ -83,6 +188,29 @@ async function blockPeer(name: string) {
   }
 }
 
+async function syncPeer(name: string) {
+  syncingName.value = name
+  try {
+    await meshConsoleApi.syncPeer(name)
+    Toast.success('已同步文章并刷新发现')
+    await load()
+  } catch (e: unknown) {
+    Toast.error(extractError(e) || '同步失败')
+  } finally {
+    syncingName.value = null
+  }
+}
+
+async function disconnect(name: string) {
+  try {
+    await meshConsoleApi.disconnect(name)
+    Toast.success('已断开（变为仅发现）')
+    await load()
+  } catch (e: unknown) {
+    Toast.error(extractError(e) || '断开失败')
+  }
+}
+
 async function unblockPeer(name: string) {
   try {
     await meshConsoleApi.unblockPeer(name)
@@ -90,6 +218,19 @@ async function unblockPeer(name: string) {
     await load()
   } catch (e: unknown) {
     Toast.error(extractError(e) || '取消屏蔽失败')
+  }
+}
+
+async function deletePeer(name: string) {
+  if (!window.confirm('确定彻底删除该节点记录？将清除连接与缓存卡片，且不可恢复。')) {
+    return
+  }
+  try {
+    await meshConsoleApi.deletePeer(name)
+    Toast.success('已删除')
+    await load()
+  } catch (e: unknown) {
+    Toast.error(extractError(e) || '删除失败')
   }
 }
 
@@ -122,6 +263,14 @@ onMounted(load)
       </template>
     </VAlert>
 
+    <VAlert
+      v-else
+      type="info"
+      title="连接是单向的"
+      description="A 连接 B ≠ B 已连接 A。要互相同步，两边都要点连接/回连。Gossip 只从「我主动连接」的站拉邻居；仅入站不会自动发现别人。"
+      :closable="false"
+    />
+
     <div class="plugin-blog-mesh-stats">
       <div class="plugin-blog-mesh-stat">
         <div class="plugin-blog-mesh-stat__value">{{ discovered.length }}</div>
@@ -132,21 +281,52 @@ onMounted(load)
           {{ overview?.activeConnectionCount ?? connected.length }}
           <span class="plugin-blog-mesh-muted">/ {{ overview?.maxConnectPeers ?? 200 }}</span>
         </div>
-        <div class="plugin-blog-mesh-stat__label">已连接 / 上限</div>
+        <div class="plugin-blog-mesh-stat__label">我主动连接</div>
       </div>
       <div class="plugin-blog-mesh-stat">
-        <div class="plugin-blog-mesh-stat__value">{{ blocked.length }}</div>
-        <div class="plugin-blog-mesh-stat__label">已屏蔽</div>
+        <div class="plugin-blog-mesh-stat__value">{{ pendingInbound.length }}</div>
+        <div class="plugin-blog-mesh-stat__label">待回连</div>
       </div>
       <div class="plugin-blog-mesh-stat">
-        <div class="plugin-blog-mesh-stat__value">{{ overview?.discoveryMaxPeers ?? 200 }}</div>
-        <div class="plugin-blog-mesh-stat__label">发现上限</div>
+        <div class="plugin-blog-mesh-stat__value">
+          {{ overview?.syncIntervalMinutes ?? 30 }}
+          <span class="plugin-blog-mesh-muted">分</span>
+        </div>
+        <div class="plugin-blog-mesh-stat__label">定时同步+发现</div>
       </div>
     </div>
 
+    <VCard v-if="pendingInbound.length > 0" :title="`谁连过我 · 待回连（${pendingInbound.length}）`">
+      <p class="plugin-blog-mesh-muted" style="margin-bottom: 0.75rem">
+        别人连了你不会自动回连。点「回连」后才会同步对方文章，并可用「立即刷新发现」。
+      </p>
+      <div class="plugin-blog-mesh-peer-list">
+        <div v-for="item in pendingInbound" :key="item.metadata.name" class="plugin-blog-mesh-peer-row">
+          <div class="plugin-blog-mesh-peer-row__main">
+            <div class="plugin-blog-mesh-peer-row__title">
+              {{ item.spec?.remoteSiteName || item.spec?.remoteNodeId || '未知站点' }}
+            </div>
+            <code class="plugin-blog-mesh-mono">{{ item.spec?.remoteBaseUrl || '—' }}</code>
+          </div>
+          <div class="plugin-blog-mesh-actions-inline">
+            <VButton
+              size="sm"
+              type="primary"
+              :loading="connectingUrl === item.spec?.remoteBaseUrl"
+              :disabled="!meshOpen || !item.spec?.remoteBaseUrl"
+              @click="connect(item.spec?.remoteBaseUrl || '')"
+            >
+              回连
+            </VButton>
+          </div>
+        </div>
+      </div>
+    </VCard>
+
     <VCard title="手动添加对端">
       <p class="plugin-blog-mesh-muted" style="margin-bottom: 0.75rem">
-        冷启动需手动填写第一个对端。Gossip 只会进入发现列表，不会自动连接。达到连接上限后无法再连新站。
+        Docker 联调填 <code class="plugin-blog-mesh-mono">http://halo-b:8090</code>（端口必须是
+        <strong>8090</strong>）。
         <RouterLink class="plugin-blog-mesh-link" :to="{ name: 'BlogMeshAbout' }">状态说明 →</RouterLink>
       </p>
       <div class="plugin-blog-mesh-toolbar">
@@ -154,14 +334,14 @@ onMounted(load)
           <input
             v-model="baseUrl"
             class="plugin-blog-mesh-input"
-            placeholder="https://peer.example.com 或 http://halo-a:8090"
+            placeholder="http://halo-b:8090"
             :disabled="!meshOpen"
             @keyup.enter="connect(baseUrl)"
           />
         </div>
         <VButton
           type="primary"
-          :loading="connecting"
+          :loading="!!connectingUrl && connectingUrl === baseUrl.trim()"
           :disabled="!meshOpen"
           @click="connect(baseUrl)"
         >
@@ -171,93 +351,100 @@ onMounted(load)
     </VCard>
 
     <VCard :title="`发现列表（${discovered.length}）`">
+      <div class="plugin-blog-mesh-toolbar" style="margin-bottom: 0.75rem">
+        <p class="plugin-blog-mesh-muted" style="margin: 0; flex: 1">
+          只从「我主动连接」的对端拉取。无主动连接时点刷新会提示原因（按钮可点）。
+        </p>
+        <VButton type="secondary" :loading="refreshing" :disabled="!meshOpen" @click="refreshDiscovery">
+          立即刷新发现
+        </VButton>
+      </div>
       <VEmpty
         v-if="discovered.length === 0"
         title="暂无发现节点"
-        message="连接至少一个对端后，定时任务会从对方 /peers 拉取邻居卡片。"
+        :message="
+          connected.length === 0
+            ? pendingInbound.length > 0
+              ? '有人已连你：请先点上方「回连」，再刷新发现。'
+              : '先主动连接一个对端（或回连入站），再点刷新。'
+            : '已向已连接站拉取过；若对方没有再连别人，这里会为空。'
+        "
       />
-      <VEntityContainer v-else>
-        <VEntity v-for="peer in discovered" :key="peer.metadata.name">
-          <template #start>
-            <VEntityField
-              :title="peer.spec?.displayName || peer.metadata.name"
-              :description="peer.spec?.baseUrl"
+      <div v-else class="plugin-blog-mesh-peer-list">
+        <div v-for="peer in discovered" :key="peer.metadata.name" class="plugin-blog-mesh-peer-row">
+          <div class="plugin-blog-mesh-peer-row__main">
+            <div class="plugin-blog-mesh-peer-row__title">
+              {{ peer.spec?.displayName || peer.metadata.name }}
+              <VTag style="margin-left: 0.5rem">{{ sourceLabel(peer.spec?.source) }}</VTag>
+              <VTag style="margin-left: 0.35rem">仅发现</VTag>
+            </div>
+            <code class="plugin-blog-mesh-mono">{{ peer.spec?.baseUrl || '—' }}</code>
+          </div>
+          <div class="plugin-blog-mesh-actions-inline">
+            <VButton
+              size="sm"
+              type="primary"
+              :loading="connectingUrl === peer.spec?.baseUrl"
+              :disabled="!meshOpen || !peer.spec?.baseUrl"
+              @click="connect(peer.spec?.baseUrl || '')"
             >
-              <template #extra>
-                <VSpace>
-                  <VStatusDot state="default" text="仅发现" />
-                  <VTag>{{ sourceLabel(peer.spec?.source) }}</VTag>
-                </VSpace>
-              </template>
-            </VEntityField>
-          </template>
-          <template #end>
-            <VEntityField width="200px">
-              <div class="plugin-blog-mesh-actions-inline">
-                <VButton
-                  size="sm"
-                  type="primary"
-                  :disabled="!meshOpen || !peer.spec?.baseUrl"
-                  @click="connect(peer.spec?.baseUrl || '')"
-                >
-                  连接
-                </VButton>
-                <VButton size="sm" type="danger" @click="blockPeer(peer.metadata.name)">
-                  屏蔽
-                </VButton>
-              </div>
-            </VEntityField>
-          </template>
-        </VEntity>
-      </VEntityContainer>
+              连接
+            </VButton>
+            <VButton size="sm" type="danger" @click="blockPeer(peer.metadata.name)">屏蔽</VButton>
+            <VButton size="sm" @click="deletePeer(peer.metadata.name)">删除</VButton>
+          </div>
+        </div>
+      </div>
     </VCard>
 
     <VCard :title="`已屏蔽（${blocked.length}）`">
       <VEmpty v-if="blocked.length === 0" title="暂无屏蔽" message="屏蔽后不占连接名额，也无法再连接。" />
-      <VEntityContainer v-else>
-        <VEntity v-for="peer in blocked" :key="peer.metadata.name">
-          <template #start>
-            <VEntityField
-              :title="peer.spec?.displayName || peer.metadata.name"
-              :description="peer.spec?.baseUrl"
-            >
-              <template #extra>
-                <VStatusDot state="error" text="已屏蔽" />
-              </template>
-            </VEntityField>
-          </template>
-          <template #end>
-            <VEntityField width="120px">
-              <VButton size="sm" @click="unblockPeer(peer.metadata.name)">取消屏蔽</VButton>
-            </VEntityField>
-          </template>
-        </VEntity>
-      </VEntityContainer>
+      <div v-else class="plugin-blog-mesh-peer-list">
+        <div v-for="peer in blocked" :key="peer.metadata.name" class="plugin-blog-mesh-peer-row">
+          <div class="plugin-blog-mesh-peer-row__main">
+            <div class="plugin-blog-mesh-peer-row__title">
+              {{ peer.spec?.displayName || peer.metadata.name }}
+              <VTag style="margin-left: 0.5rem">已屏蔽</VTag>
+            </div>
+            <code class="plugin-blog-mesh-mono">{{ peer.spec?.baseUrl || '—' }}</code>
+          </div>
+          <div class="plugin-blog-mesh-actions-inline">
+            <VButton size="sm" @click="unblockPeer(peer.metadata.name)">取消屏蔽</VButton>
+            <VButton size="sm" type="danger" @click="deletePeer(peer.metadata.name)">删除</VButton>
+          </div>
+        </div>
+      </div>
     </VCard>
 
-    <VCard :title="`已连接摘要（${connected.length}）`">
+    <VCard :title="`我主动连接（${connected.length}）`">
       <VEmpty
         v-if="connected.length === 0"
-        title="暂无连接"
-        message="先手动添加一个对端，网格才会开始同步与发现。"
+        title="暂无主动连接"
+        message="主动连接后才会同步对方文章，并参与 Gossip 发现。"
       />
-      <VEntityContainer v-else>
-        <VEntity v-for="peer in connected" :key="peer.metadata.name">
-          <template #start>
-            <VEntityField
-              :title="peer.spec?.displayName || peer.metadata.name"
-              :description="peer.spec?.baseUrl"
-            />
-          </template>
-          <template #end>
-            <VEntityField width="100px">
-              <RouterLink class="plugin-blog-mesh-link" :to="{ name: 'BlogMeshMy' }">
-                去管理
-              </RouterLink>
-            </VEntityField>
-          </template>
-        </VEntity>
-      </VEntityContainer>
+      <div v-else class="plugin-blog-mesh-peer-list">
+        <div v-for="peer in connected" :key="peer.metadata.name" class="plugin-blog-mesh-peer-row">
+          <div class="plugin-blog-mesh-peer-row__main">
+            <div class="plugin-blog-mesh-peer-row__title">
+              {{ peer.spec?.displayName || peer.metadata.name }}
+            </div>
+            <code class="plugin-blog-mesh-mono">{{ peer.spec?.baseUrl || '—' }}</code>
+          </div>
+          <div class="plugin-blog-mesh-actions-inline">
+            <VButton
+              size="sm"
+              :loading="syncingName === peer.metadata.name"
+              :disabled="!meshOpen"
+              @click="syncPeer(peer.metadata.name)"
+            >
+              同步
+            </VButton>
+            <VButton size="sm" @click="disconnect(peer.metadata.name)">断开</VButton>
+            <VButton size="sm" type="danger" @click="blockPeer(peer.metadata.name)">屏蔽</VButton>
+            <RouterLink class="plugin-blog-mesh-link" :to="{ name: 'BlogMeshMy' }">详情</RouterLink>
+          </div>
+        </div>
+      </div>
     </VCard>
   </div>
 </template>

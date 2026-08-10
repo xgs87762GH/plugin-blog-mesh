@@ -2,6 +2,7 @@ package com.gordon.blogmesh;
 
 import com.gordon.blogmesh.extension.InboundConnection;
 import com.gordon.blogmesh.extension.MeshConnection;
+import com.gordon.blogmesh.extension.MeshGravestone;
 import com.gordon.blogmesh.extension.MeshPeer;
 import com.gordon.blogmesh.extension.RemotePostCard;
 import com.gordon.blogmesh.scheduler.MeshScheduler;
@@ -57,6 +58,10 @@ public class PluginBlogMeshPlugin extends BasePlugin {
             indexSpecs.add(IndexSpecs.<InboundConnection, String>single("spec.remoteNodeId", String.class)
                 .indexFunc(c -> c.getSpec() == null ? null : c.getSpec().getRemoteNodeId()));
         });
+        schemeManager.register(MeshGravestone.class, indexSpecs -> {
+            indexSpecs.add(IndexSpecs.<MeshGravestone, String>single("spec.nodeId", String.class)
+                .indexFunc(g -> g.getSpec() == null ? null : g.getSpec().getNodeId()));
+        });
         meshScheduler.start();
     }
 
@@ -68,5 +73,6 @@ public class PluginBlogMeshPlugin extends BasePlugin {
         schemeManager.unregister(Scheme.buildFromType(MeshConnection.class));
         schemeManager.unregister(Scheme.buildFromType(RemotePostCard.class));
         schemeManager.unregister(Scheme.buildFromType(InboundConnection.class));
+        schemeManager.unregister(Scheme.buildFromType(MeshGravestone.class));
     }
 }

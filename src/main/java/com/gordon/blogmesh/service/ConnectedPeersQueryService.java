@@ -21,6 +21,8 @@ public class ConnectedPeersQueryService {
         return client.listAll(MeshPeer.class, MeshQueries.peerStatus(PeerStatus.CONNECTED.value()),
                 Sort.unsorted())
             .filter(peer -> peer.getSpec() != null)
+            // Subhealthy outbound edges must not be advertised into Gossip.
+            .filter(peer -> PeerHealthService.readFailCount(peer) <= 0)
             .map(peer -> PeerCardDto.builder()
                 .nodeId(peer.getSpec().getNodeId())
                 .baseUrl(peer.getSpec().getBaseUrl())

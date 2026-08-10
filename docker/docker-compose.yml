@@ -1,0 +1,173 @@
+name: blog-mesh-lab
+
+x-db: &db
+  image: postgres:15.4
+  restart: on-failure:3
+  networks:
+    - blog-mesh
+  healthcheck:
+    test: ["CMD", "pg_isready"]
+    interval: 10s
+    timeout: 5s
+    retries: 5
+  environment:
+    POSTGRES_PASSWORD: openpostgresql
+    POSTGRES_USER: halo
+    POSTGRES_DB: halo
+    PGUSER: halo
+
+x-halo: &halo
+  # Docker Hub 慢时可改回 halohub/halo:2.25；国内镜像与官方社区版对齐
+  image: registry.fit2cloud.com/halo/halo:2.25
+  restart: on-failure:3
+  networks:
+    - blog-mesh
+  environment:
+    JVM_OPTS: -Xmx256m -Xms256m
+  healthcheck:
+    test: ["CMD", "curl", "-f", "http://localhost:8090/actuator/health/readiness"]
+    interval: 30s
+    timeout: 5s
+    retries: 5
+    start_period: 60s
+
+services:
+  db-a:
+    <<: *db
+    volumes:
+      - ./data/db-a:/var/lib/postgresql/data
+
+  db-b:
+    <<: *db
+    volumes:
+      - ./data/db-b:/var/lib/postgresql/data
+
+  db-c:
+    <<: *db
+    volumes:
+      - ./data/db-c:/var/lib/postgresql/data
+
+  db-d:
+    <<: *db
+    volumes:
+      - ./data/db-d:/var/lib/postgresql/data
+
+  db-e:
+    <<: *db
+    profiles: [extra]
+    volumes:
+      - ./data/db-e:/var/lib/postgresql/data
+
+  db-f:
+    <<: *db
+    profiles: [extra]
+    volumes:
+      - ./data/db-f:/var/lib/postgresql/data
+
+  halo-a:
+    <<: *halo
+    depends_on:
+      db-a:
+        condition: service_healthy
+    ports:
+      - "8091:8090"
+    volumes:
+      - ./data/halo-a:/root/.halo2
+      - ./plugins/plugin-blog-mesh.jar:/root/.halo2/plugins/plugin-blog-mesh.jar:ro
+    command:
+      - --spring.r2dbc.url=r2dbc:pool:postgresql://db-a/halo
+      - --spring.r2dbc.username=halo
+      - --spring.r2dbc.password=openpostgresql
+      - --spring.sql.init.platform=postgresql
+      - --halo.external-url=http://localhost:8091/
+
+  halo-b:
+    <<: *halo
+    depends_on:
+      db-b:
+        condition: service_healthy
+    ports:
+      - "8092:8090"
+    volumes:
+      - ./data/halo-b:/root/.halo2
+      - ./plugins/plugin-blog-mesh.jar:/root/.halo2/plugins/plugin-blog-mesh.jar:ro
+    command:
+      - --spring.r2dbc.url=r2dbc:pool:postgresql://db-b/halo
+      - --spring.r2dbc.username=halo
+      - --spring.r2dbc.password=openpostgresql
+      - --spring.sql.init.platform=postgresql
+      - --halo.external-url=http://localhost:8092/
+
+  halo-c:
+    <<: *halo
+    depends_on:
+      db-c:
+        condition: service_healthy
+    ports:
+      - "8093:8090"
+    volumes:
+      - ./data/halo-c:/root/.halo2
+      - ./plugins/plugin-blog-mesh.jar:/root/.halo2/plugins/plugin-blog-mesh.jar:ro
+    command:
+      - --spring.r2dbc.url=r2dbc:pool:postgresql://db-c/halo
+      - --spring.r2dbc.username=halo
+      - --spring.r2dbc.password=openpostgresql
+      - --spring.sql.init.platform=postgresql
+      - --halo.external-url=http://localhost:8093/
+
+  halo-d:
+    <<: *halo
+    depends_on:
+      db-d:
+        condition: service_healthy
+    ports:
+      - "8094:8090"
+    volumes:
+      - ./data/halo-d:/root/.halo2
+      - ./plugins/plugin-blog-mesh.jar:/root/.halo2/plugins/plugin-blog-mesh.jar:ro
+    command:
+      - --spring.r2dbc.url=r2dbc:pool:postgresql://db-d/halo
+      - --spring.r2dbc.username=halo
+      - --spring.r2dbc.password=openpostgresql
+      - --spring.sql.init.platform=postgresql
+      - --halo.external-url=http://localhost:8094/
+
+  halo-e:
+    <<: *halo
+    profiles: [extra]
+    depends_on:
+      db-e:
+        condition: service_healthy
+    ports:
+      - "8095:8090"
+    volumes:
+      - ./data/halo-e:/root/.halo2
+      - ./plugins/plugin-blog-mesh.jar:/root/.halo2/plugins/plugin-blog-mesh.jar:ro
+    command:
+      - --spring.r2dbc.url=r2dbc:pool:postgresql://db-e/halo
+      - --spring.r2dbc.username=halo
+      - --spring.r2dbc.password=openpostgresql
+      - --spring.sql.init.platform=postgresql
+      - --halo.external-url=http://localhost:8095/
+
+  halo-f:
+    <<: *halo
+    profiles: [extra]
+    depends_on:
+      db-f:
+        condition: service_healthy
+    ports:
+      - "8096:8090"
+    volumes:
+      - ./data/halo-f:/root/.halo2
+      - ./plugins/plugin-blog-mesh.jar:/root/.halo2/plugins/plugin-blog-mesh.jar:ro
+    command:
+      - --spring.r2dbc.url=r2dbc:pool:postgresql://db-f/halo
+      - --spring.r2dbc.username=halo
+      - --spring.r2dbc.password=openpostgresql
+      - --spring.sql.init.platform=postgresql
+      - --halo.external-url=http://localhost:8096/
+
+networks:
+  blog-mesh:
+    name: blog-mesh

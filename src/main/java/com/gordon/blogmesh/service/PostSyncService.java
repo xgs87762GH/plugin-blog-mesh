@@ -103,6 +103,10 @@ public class PostSyncService {
         spec.setPermalink(card.getPermalink());
         spec.setPublishedAt(card.getPublishedAt());
         spec.setUpdatedAt(card.getUpdatedAt());
+        spec.setLicense(card.getLicense());
+        spec.setVisitCount(card.getVisitCount());
+        spec.setUpvoteCount(card.getUpvoteCount());
+        spec.setCommentCount(card.getCommentCount());
         spec.setStale(false);
         target.setSpec(spec);
     }

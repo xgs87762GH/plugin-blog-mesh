@@ -29,5 +29,8 @@ public class RemotePostCard extends AbstractExtension {
         private Instant updatedAt;
         private String license;
         private Boolean stale = false;
+        private Integer visitCount;
+        private Integer upvoteCount;
+        private Integer commentCount;
     }
 }

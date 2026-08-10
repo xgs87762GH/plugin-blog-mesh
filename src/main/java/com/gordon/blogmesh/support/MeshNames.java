@@ -17,6 +17,16 @@ public final class MeshNames {
         return "card-" + sha1Prefix(peerNodeId + "\n" + permalink, 16);
     }
 
+    public static String gravestoneName(String nodeId, String baseUrl) {
+        if (nodeId != null && !nodeId.isBlank()) {
+            return "gs-" + sha1Prefix(nodeId, 12);
+        }
+        if (baseUrl != null && !baseUrl.isBlank()) {
+            return "gs-url-" + sha1Prefix(baseUrl.trim().toLowerCase(), 12);
+        }
+        return "";
+    }
+
     public static String sha1Prefix(String input, int len) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-1");

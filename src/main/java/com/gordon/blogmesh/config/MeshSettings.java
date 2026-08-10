@@ -27,8 +27,12 @@ public class MeshSettings {
     private String publicBaseUrl;
     /** 首次启动生成并持久化，避免空 baseUrl 导致多站 nodeId 碰撞 */
     private String nodeId;
-    /** 健康检查连续失败达到该次数后硬删除节点及其文章，默认 3 */
+    /** 健康检查连续失败达到该次数后软降级为 discovered，默认 3 */
     private Integer peerHealthFailDeleteThreshold = 3;
+    /** 软降级后保留天数，超时硬删；默认 30；0 表示不自动硬删 */
+    private Integer peerUnhealthyRetainDays = 30;
+    /** 本地墓碑保留天数（Gossip 跳过），默认 90 */
+    private Integer peerGravestoneRetainDays = 90;
     /** 最大已连接博客数（discovered/blocked 不计），默认 200 */
     private Integer maxConnectPeers = 200;
 
@@ -61,6 +65,20 @@ public class MeshSettings {
             return 3;
         }
         return Math.min(peerHealthFailDeleteThreshold, 50);
+    }
+
+    public int safePeerUnhealthyRetainDays() {
+        if (peerUnhealthyRetainDays == null || peerUnhealthyRetainDays < 0) {
+            return 30;
+        }
+        return Math.min(peerUnhealthyRetainDays, 3650);
+    }
+
+    public int safePeerGravestoneRetainDays() {
+        if (peerGravestoneRetainDays == null || peerGravestoneRetainDays < 1) {
+            return 90;
+        }
+        return Math.min(peerGravestoneRetainDays, 3650);
     }
 
     public int safeMaxConnectPeers() {

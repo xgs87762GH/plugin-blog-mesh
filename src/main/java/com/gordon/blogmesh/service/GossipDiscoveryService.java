@@ -7,6 +7,7 @@ import com.gordon.blogmesh.constant.MeshConstants;
 import com.gordon.blogmesh.constant.PeerSource;
 import com.gordon.blogmesh.constant.PeerStatus;
 import com.gordon.blogmesh.dto.PeerCardDto;
+import com.gordon.blogmesh.dto.NodeInfo;
 import com.gordon.blogmesh.extension.MeshPeer;
 import com.gordon.blogmesh.support.MeshNames;
 import com.gordon.blogmesh.support.MeshQueries;
@@ -43,71 +44,162 @@ public class GossipDiscoveryService {
     private final PluginSettingsService settingsService;
     private final NodeIdentityService nodeIdentityService;
     private final SsrfGuard ssrfGuard;
+    private final PeerGravestoneService peerGravestoneService;
 
     public Mono<Integer> discoverFrom(MeshPeer peer) {
-        return Mono.zip(settingsService.basic(), loadKnownNodeIds())
+        return Mono.zip(settingsService.basic(), loadKnownKeys())
             .flatMap(tuple -> discoverFrom(peer, tuple.getT2(), tuple.getT1()));
     }
 
     public Mono<Integer> discoverFrom(MeshPeer peer, Set<String> knownNodeIds) {
         return settingsService.basic()
-            .flatMap(settings -> discoverFrom(peer, knownNodeIds, settings));
+            .flatMap(settings -> {
+                KnownKeys keys = new KnownKeys(knownNodeIds, ConcurrentHashMap.newKeySet());
+                return loadKnownBaseUrls().flatMap(urls -> {
+                    keys.baseUrls.addAll(urls);
+                    return discoverFrom(peer, keys, settings);
+                });
+            });
     }
 
     /**
-     * @param knownNodeIds shared across one scheduler tick; must be concurrent-safe
+     * @param knownKeys shared across one scheduler tick; must be concurrent-safe
      * @param settings already loaded for this tick (avoid re-fetch)
      */
     public Mono<Integer> discoverFrom(MeshPeer peer, Set<String> knownNodeIds, MeshSettings settings) {
+        return loadKnownBaseUrls().flatMap(urls -> {
+            KnownKeys keys = new KnownKeys(knownNodeIds, ConcurrentHashMap.newKeySet());
+            keys.baseUrls.addAll(urls);
+            return discoverFrom(peer, keys, settings);
+        });
+    }
+
+    private Mono<Integer> discoverFrom(MeshPeer peer, KnownKeys knownKeys, MeshSettings settings) {
         if (peer == null || peer.getSpec() == null || !StringUtils.hasText(peer.getSpec().getBaseUrl())) {
             return Mono.just(0);
         }
         URI base = URI.create(peer.getSpec().getBaseUrl());
         return Mono.zip(
-                nodeIdentityService.nodeId(),
+                nodeIdentityService.buildNodeInfo(),
                 peerHttpClient.getAnonymous(base, MeshConstants.PATH_PEERS, PEERS_TYPE)
-                    .defaultIfEmpty(java.util.List.of()),
-                Mono.fromSupplier(knownNodeIds::size)
+                    .defaultIfEmpty(java.util.List.of())
             )
             .flatMap(tuple -> {
-                String localNodeId = tuple.getT1();
-                var cards = tuple.getT2();
+                NodeInfo local = tuple.getT1();
+                String localNodeId = local.getNodeId();
+                String localUrl = PeerDedupService.normalizeUrl(local.getBaseUrl());
                 AtomicInteger remainingSlots = new AtomicInteger(
-                    Math.max(0, settings.safeDiscoveryMaxPeers() - tuple.getT3()));
+                    Math.max(0, settings.safeDiscoveryMaxPeers() - knownKeys.nodeIds.size()));
+                if (StringUtils.hasText(localNodeId)) {
+                    knownKeys.nodeIds.add(localNodeId);
+                }
+                if (StringUtils.hasText(localUrl)) {
+                    knownKeys.baseUrls.add(localUrl);
+                }
+                var cards = tuple.getT2();
                 return Flux.fromIterable(cards)
                     .filter(card -> StringUtils.hasText(card.getNodeId()))
                     .filter(card -> !Objects.equals(localNodeId, card.getNodeId()))
+                    .filter(card -> {
+                        String cardUrl = PeerDedupService.normalizeUrl(card.getBaseUrl());
+                        return !StringUtils.hasText(localUrl) || !Objects.equals(localUrl, cardUrl);
+                    })
                     .concatMap(card -> createIfAbsent(card, remainingSlots, settings.isAllowPrivateNetwork(),
-                        knownNodeIds))
+                        knownKeys))
                     .reduce(0, Integer::sum);
             });
     }
 
     public Mono<Set<String>> loadKnownNodeIds() {
+        return loadKnownKeys().map(k -> k.nodeIds);
+    }
+
+    private Mono<KnownKeys> loadKnownKeys() {
         return client.listAll(MeshPeer.class, MeshQueries.all(), Sort.unsorted())
-            .map(peer -> peer.getSpec() == null ? null : peer.getSpec().getNodeId())
+            .collect(KnownKeys::new, KnownKeys::addPeer);
+    }
+
+    private Mono<Set<String>> loadKnownBaseUrls() {
+        return client.listAll(MeshPeer.class, MeshQueries.all(), Sort.unsorted())
+            .map(peer -> peer.getSpec() == null ? null : PeerDedupService.normalizeUrl(peer.getSpec().getBaseUrl()))
             .filter(StringUtils::hasText)
             .collect(ConcurrentHashMap::newKeySet, Set::add);
     }
 
     private Mono<Integer> createIfAbsent(PeerCardDto card, AtomicInteger remainingSlots,
-        boolean allowPrivateNetwork, Set<String> knownNodeIds) {
+        boolean allowPrivateNetwork, KnownKeys knownKeys) {
         String nodeId = card.getNodeId();
-        if (!knownNodeIds.add(nodeId)) {
+        if (!knownKeys.nodeIds.add(nodeId)) {
             return Mono.just(0);
         }
         if (remainingSlots.get() <= 0) {
-            knownNodeIds.remove(nodeId);
+            knownKeys.nodeIds.remove(nodeId);
             return Mono.just(0);
         }
         String baseUrl;
         try {
             baseUrl = ssrfGuard.normalizeAndValidate(card.getBaseUrl(), allowPrivateNetwork).toString();
         } catch (IllegalArgumentException e) {
-            knownNodeIds.remove(nodeId);
+            knownKeys.nodeIds.remove(nodeId);
+            return Mono.just(0);
+        }
+        String normUrl = PeerDedupService.normalizeUrl(baseUrl);
+        if (StringUtils.hasText(normUrl) && !knownKeys.baseUrls.add(normUrl)) {
+            // Same site already tracked under another nodeId — do not create a second MeshPeer.
+            knownKeys.nodeIds.remove(nodeId);
             return Mono.just(0);
         }
         String peerName = MeshNames.peerName(nodeId);
+        return peerGravestoneService.isBlocked(nodeId, baseUrl)
+            .flatMap(blocked -> {
+                if (Boolean.TRUE.equals(blocked)) {
+                    knownKeys.nodeIds.remove(nodeId);
+                    knownKeys.baseUrls.remove(normUrl);
+                    return Mono.just(0);
+                }
+                // Never create a second peer / never downgrade connected → discovered.
+                return client.fetch(MeshPeer.class, peerName)
+                    .flatMap(existing -> Mono.just(0))
+                    .switchIfEmpty(Mono.defer(() -> client.create(buildDiscoveredPeer(peerName, nodeId, baseUrl, card))
+                        .doOnSuccess(p -> remainingSlots.decrementAndGet())
+                        .thenReturn(1)
+                        .onErrorResume(err -> {
+                            knownKeys.nodeIds.remove(nodeId);
+                            knownKeys.baseUrls.remove(normUrl);
+                            return Mono.just(0);
+                        })));
+            });
+    }
+
+    private static final class KnownKeys {
+        final Set<String> nodeIds;
+        final Set<String> baseUrls;
+
+        KnownKeys() {
+            this(ConcurrentHashMap.newKeySet(), ConcurrentHashMap.newKeySet());
+        }
+
+        KnownKeys(Set<String> nodeIds, Set<String> baseUrls) {
+            this.nodeIds = nodeIds;
+            this.baseUrls = baseUrls;
+        }
+
+        void addPeer(MeshPeer peer) {
+            if (peer.getSpec() == null) {
+                return;
+            }
+            if (StringUtils.hasText(peer.getSpec().getNodeId())) {
+                nodeIds.add(peer.getSpec().getNodeId());
+            }
+            String url = PeerDedupService.normalizeUrl(peer.getSpec().getBaseUrl());
+            if (StringUtils.hasText(url)) {
+                baseUrls.add(url);
+            }
+        }
+    }
+
+    private static MeshPeer buildDiscoveredPeer(String peerName, String nodeId, String baseUrl,
+        PeerCardDto card) {
         MeshPeer created = new MeshPeer();
         Metadata metadata = new Metadata();
         metadata.setName(peerName);
@@ -121,9 +213,6 @@ public class GossipDiscoveryService {
         spec.setProtocolVersion(card.getProtocolVersion());
         spec.setLastHealthAt(Instant.now());
         created.setSpec(spec);
-        return client.create(created)
-            .doOnSuccess(p -> remainingSlots.decrementAndGet())
-            .thenReturn(1)
-            .onErrorResume(err -> Mono.just(0));
+        return created;
     }
 }

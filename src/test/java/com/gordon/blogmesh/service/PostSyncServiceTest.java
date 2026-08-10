@@ -63,6 +63,10 @@ class PostSyncServiceTest {
                     .title("Keep")
                     .permalink("https://peer.example/p/1")
                     .publishedAt(Instant.parse("2026-01-01T00:00:00Z"))
+                    .visitCount(12)
+                    .upvoteCount(4)
+                    .commentCount(1)
+                    .license("CC BY 4.0")
                     .build()
             ), 1, 50)));
 
@@ -88,6 +92,10 @@ class PostSyncServiceTest {
         ArgumentCaptor<RemotePostCard> createCaptor = ArgumentCaptor.forClass(RemotePostCard.class);
         verify(client).create(createCaptor.capture());
         assertEquals("Keep", createCaptor.getValue().getSpec().getTitle());
+        assertEquals(Integer.valueOf(12), createCaptor.getValue().getSpec().getVisitCount());
+        assertEquals(Integer.valueOf(4), createCaptor.getValue().getSpec().getUpvoteCount());
+        assertEquals(Integer.valueOf(1), createCaptor.getValue().getSpec().getCommentCount());
+        assertEquals("CC BY 4.0", createCaptor.getValue().getSpec().getLicense());
         assertEquals(MeshNames.cardName("remote-1", "https://peer.example/p/1"),
             createCaptor.getValue().getMetadata().getName());
 

@@ -84,3 +84,11 @@ application-local.properties
 
 # SDD scratch / agent progress
 .superpowers/
+
+# Docker mesh lab — runtime & local-only tooling
+/docker/data/
+/docker/plugins/*.jar
+/docker/deploy-plugin.ps1
+
+# Halo DevTools local workspace
+/run/

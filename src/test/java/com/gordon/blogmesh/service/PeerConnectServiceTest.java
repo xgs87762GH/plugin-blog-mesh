@@ -44,21 +44,25 @@ class PeerConnectServiceTest {
     @Mock
     PluginSettingsService settingsService;
     @Mock
-    PostSyncService postSyncService;
+    MeshSyncOrchestrator meshSyncOrchestrator;
     @Mock
     PeerPurgeService peerPurgeService;
     @Mock
     PeerModerationService peerModerationService;
     @Mock
     ConnectionQuotaService connectionQuotaService;
+    @Mock
+    PeerDedupService peerDedupService;
+    @Mock
+    PeerGravestoneService peerGravestoneService;
 
     PeerConnectService service;
 
     @BeforeEach
     void setUp() {
         service = new PeerConnectService(ssrfGuard, peerHttpClient, nodeIdentityService, client,
-            postSyncService, settingsService, peerPurgeService, peerModerationService,
-            connectionQuotaService);
+            meshSyncOrchestrator, settingsService, peerPurgeService, peerModerationService,
+            connectionQuotaService, peerDedupService, peerGravestoneService);
     }
 
     @Test
@@ -132,9 +136,11 @@ class PeerConnectServiceTest {
                 return Mono.just(conn);
             });
         when(client.update(any(MeshConnection.class))).thenAnswer(inv -> Mono.just(inv.getArgument(0)));
-        when(postSyncService.syncPeer(any())).thenReturn(Mono.empty());
+        when(meshSyncOrchestrator.syncPeerWithGossip(any())).thenReturn(Mono.empty());
         when(peerModerationService.rejectIfBlocked(any())).thenReturn(Mono.empty());
         when(connectionQuotaService.requireAvailableSlot(any(), any())).thenReturn(Mono.empty());
+        when(peerDedupService.purgeDuplicatesOf(any(), any(), any())).thenReturn(Mono.empty());
+        when(peerGravestoneService.clear(any(), any())).thenReturn(Mono.empty());
 
         StepVerifier.create(service.connect("https://peer.example"))
             .assertNext(conn -> {
